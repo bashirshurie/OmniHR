@@ -52,20 +52,30 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 python manage.py migrate              # also creates the cache table used by throttling
-python manage.py seed_demo            # idempotent; prints the demo credentials
+python manage.py seed_demo            # idempotent; existing users keep their password
 python manage.py runserver            # http://localhost:8000
 ```
 
 ### Demo users (fictional; password `Demo@12345`)
 
-| Role            | Email                |
-| --------------- | -------------------- |
-| HR Admin        | hr@omnihr.demo       |
-| Hiring Manager  | manager@omnihr.demo  |
-| Employee        | employee@omnihr.demo |
-| Payroll Officer | payroll@omnihr.demo  |
+| Company           | Role            | Email                |
+| ----------------- | --------------- | -------------------- |
+| OmniTeckno        | HR Admin        | hr@omnihr.demo       |
+| OmniTeckno        | Hiring Manager  | manager@omnihr.demo  |
+| OmniTeckno        | Employee        | employee@omnihr.demo |
+| OmniTeckno        | Payroll Officer | payroll@omnihr.demo  |
+| Horizon Logistics | HR Admin        | hr@horizon.demo      |
 
-Re-running `seed_demo` resets these four users to the values above.
+Re-running `seed_demo` is safe: it creates missing companies/users and resets their name, role,
+company and active flag, but an **existing user keeps their password** (status `exists`). To put
+every demo user back to `Demo@12345`, run:
+
+```
+python manage.py seed_demo --reset-passwords   # status: "password reset"
+```
+
+Horizon Logistics exists to demonstrate tenant isolation (BR-37): its users never see
+OmniTeckno data.
 
 ## 4. Useful URLs
 

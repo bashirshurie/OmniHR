@@ -53,6 +53,8 @@ def transition(
             entity_id=locked.pk,
             changes={field: [current, to_status], **(extra_changes or {})},
             ip=ip,
+            # Tenant of the record itself (TenantModel); falls back to the actor's company.
+            company_id=getattr(locked, "company_id", None),
         )
 
     for name in update_fields:

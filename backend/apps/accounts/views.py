@@ -46,6 +46,8 @@ def _token_response(user, tokens, request, status_code=status.HTTP_200_OK) -> Re
 class CsrfView(CookieAuthView):
     """GET auth/csrf/ — sets the csrftoken cookie (readable by JS, CSRF_COOKIE_HTTPONLY=False)."""
 
+    tenant_exempt = "Issues a CSRF cookie; reads no data."
+
     def get(self, request):
         return Response({"csrf_token": get_token(request._request)})
 
@@ -62,6 +64,7 @@ class CsrfView(CookieAuthView):
 class LoginView(CookieAuthView):
     """POST auth/login/ — access token in the body; refresh token as an httpOnly cookie."""
 
+    tenant_exempt = "Authenticates by globally unique email; returns only the caller's own user."
     throttle_classes = [LoginRateThrottle]
 
     def post(self, request):
@@ -89,6 +92,8 @@ class LoginView(CookieAuthView):
 class RefreshView(CookieAuthView):
     """POST auth/refresh/ — reads the refresh cookie, requires X-CSRFToken; rotates + blacklists."""
 
+    tenant_exempt = "Rotates the caller's own refresh token; returns only the caller's own user."
+
     def post(self, request):
         enforce_csrf(request)
         user, tokens = services.refresh(raw_refresh=get_refresh_cookie(request))
@@ -103,6 +108,7 @@ class RefreshView(CookieAuthView):
 class LogoutView(CookieAuthView):
     """POST auth/logout/ — blacklists the refresh cookie and clears it. Requires X-CSRFToken."""
 
+    tenant_exempt = "Blacklists the caller's own refresh token; reads no other data."
     allow_password_change_pending = True
 
     def post(self, request):
@@ -122,6 +128,7 @@ class ChangePasswordView(APIView):
     """POST auth/change-password/ — clears must_change_password; other sessions are logged out
     and this session gets a fresh token pair."""
 
+    tenant_exempt = "Changes request.user's own password only."
     allow_password_change_pending = True
 
     def post(self, request):
@@ -140,6 +147,7 @@ class ChangePasswordView(APIView):
 class MeView(APIView):
     """GET me/ — the current user."""
 
+    tenant_exempt = "Returns request.user (and their own company) only."
     allow_password_change_pending = True
 
     def get(self, request):

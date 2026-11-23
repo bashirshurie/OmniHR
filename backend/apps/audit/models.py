@@ -16,8 +16,18 @@ class AuditLogQuerySet(models.QuerySet):
 
 class AuditLog(models.Model):
     """BR-36: who did what to which record, from where and when. Append-only.
-    Never contains passwords, tokens or file contents (see services.log_action)."""
+    Never contains passwords, tokens or file contents (see services.log_action).
+    `company` scopes the entry to one tenant (BR-37); null = not attributable to a company
+    (e.g. a failed login for an unknown email), visible only in the Django admin."""
 
+    company = models.ForeignKey(
+        "organization.Company",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_index=True,
+    )
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

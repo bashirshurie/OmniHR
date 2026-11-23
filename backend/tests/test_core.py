@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
 from apps.core.exceptions import BusinessRuleError, exception_handler
+from apps.organization.models import Company
 
 from .conftest import LOGIN_URL
 
@@ -125,10 +126,15 @@ def test_seed_demo_is_idempotent(capsys):
     call_command("seed_demo")
     call_command("seed_demo")
 
-    assert User.objects.count() == 4
-    assert sorted(User.objects.values_list("role", flat=True)) == sorted(Role.values)
+    assert User.objects.count() == 5
+    assert Company.objects.count() == 2
+    omni = Company.objects.get(slug="omniteckno")
+    horizon = Company.objects.get(slug="horizon")
+    assert (omni.name, horizon.name) == ("OmniTeckno", "Horizon Logistics")
+    assert sorted(omni.users.values_list("role", flat=True)) == sorted(Role.values)
+    assert list(horizon.users.values_list("email", "role")) == [("hr@horizon.demo", Role.HR_ADMIN)]
     out = capsys.readouterr().out
-    assert "Demo@12345" in out and "hr@omnihr.demo" in out
+    assert "Demo@12345" in out and "hr@omnihr.demo" in out and "hr@horizon.demo" in out
 
     for user in User.objects.all():
         assert user.check_password("Demo@12345")
@@ -137,3 +143,44 @@ def test_seed_demo_is_idempotent(capsys):
         LOGIN_URL, {"email": "hr@omnihr.demo", "password": "Demo@12345"}, format="json"
     )
     assert res.status_code == 200
+
+
+def _seed_states(out: str) -> dict[str, str]:
+    """email → status column of the seed_demo table."""
+    states = {}
+    for line in out.splitlines():
+        for state in ("password reset", "created", "exists"):
+            if line.endswith(state) and "@" in line:
+                states[next(w for w in line.split() if "@" in w)] = state
+    return states
+
+
+def test_seed_demo_keeps_existing_passwords_by_default(capsys):
+    call_command("seed_demo")
+    assert set(_seed_states(capsys.readouterr().out).values()) == {"created"}
+
+    hr = User.objects.get(email="hr@omnihr.demo")
+    hr.set_password("My-Own#Pass-2026")
+    hr.save()
+
+    call_command("seed_demo")
+    out = capsys.readouterr().out
+    states = _seed_states(out)
+    assert len(states) == 5 and set(states.values()) == {"exists"}
+    assert "Demo@12345" not in out  # nothing was set, so no password is printed
+    hr.refresh_from_db()
+    assert hr.check_password("My-Own#Pass-2026")
+
+
+def test_seed_demo_reset_passwords_flag(capsys):
+    call_command("seed_demo")
+    hr = User.objects.get(email="hr@omnihr.demo")
+    hr.set_password("My-Own#Pass-2026")
+    hr.save()
+    capsys.readouterr()
+
+    call_command("seed_demo", "--reset-passwords")
+    states = _seed_states(capsys.readouterr().out)
+    assert len(states) == 5 and set(states.values()) == {"password reset"}
+    for user in User.objects.all():
+        assert user.check_password("Demo@12345")

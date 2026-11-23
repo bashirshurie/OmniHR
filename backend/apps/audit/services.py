@@ -23,11 +23,17 @@ def scrub(value):
     return value
 
 
-def log_action(*, actor, action: str, entity: str, entity_id="", changes=None, ip=None) -> AuditLog:
-    """Append one audit entry. `actor` may be None (anonymous, e.g. a failed login)."""
+def log_action(
+    *, actor, action: str, entity: str, entity_id="", changes=None, ip=None, company_id=None
+) -> AuditLog:
+    """Append one audit entry. `actor` may be None (anonymous, e.g. a failed login).
+    `company_id` defaults to the actor's company (BR-37)."""
     if actor is not None and not getattr(actor, "is_authenticated", False):
         actor = None
+    if company_id is None and actor is not None:
+        company_id = getattr(actor, "company_id", None)
     return AuditLog.objects.create(
+        company_id=company_id,
         actor=actor,
         action=action,
         entity=entity,

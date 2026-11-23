@@ -39,8 +39,17 @@ class UserManager(BaseUserManager):
 
 
 class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
-    """Login by email (case-insensitive). One role per user (SPEC §7)."""
+    """Login by email (case-insensitive, globally unique). One role per user (SPEC §7).
+    Every non-superuser belongs to exactly one Company (BR-37); a superuser without a company
+    only uses the Django admin (tenant endpoints show it nothing)."""
 
+    company = models.ForeignKey(
+        "organization.Company",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="users",
+    )
     email = models.EmailField(max_length=254, unique=True)
     full_name = models.CharField(max_length=150)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.EMPLOYEE)
@@ -58,6 +67,10 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         ordering = ["full_name"]
         constraints = [
             models.UniqueConstraint(Lower("email"), name="user_email_lower_unique"),
+            models.CheckConstraint(
+                condition=models.Q(is_superuser=True) | models.Q(company__isnull=False),
+                name="user_company_required_unless_superuser",
+            ),
         ]
 
     def __str__(self):

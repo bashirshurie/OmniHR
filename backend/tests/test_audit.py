@@ -75,9 +75,12 @@ def test_filters_by_entity_actor_action_and_date(auth_client, make_user):
 
 
 def test_page_size_is_capped_at_100(auth_client):
-    client, _ = auth_client(Role.HR_ADMIN)
+    client, hr = auth_client(Role.HR_ADMIN)
     AuditLog.objects.bulk_create(
-        [AuditLog(action="bulk", entity="Widget", entity_id=str(i)) for i in range(105)]
+        [
+            AuditLog(company=hr.company, action="bulk", entity="Widget", entity_id=str(i))
+            for i in range(105)
+        ]
     )
     res = client.get(AUDIT_URL, {"page_size": 500})
     assert res.data["count"] == 106

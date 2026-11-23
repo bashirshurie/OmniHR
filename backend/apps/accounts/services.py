@@ -36,14 +36,15 @@ def login(*, email: str, password: str, ip: str | None, request=None) -> tuple[U
     email = normalize_email(email)
     user = authenticate(request, email=email, password=password)
     if user is None:
-        known = User.objects.filter(email__iexact=email).values_list("pk", flat=True).first()
+        known = User.objects.filter(email__iexact=email).values("pk", "company_id").first() or {}
         log_action(
             actor=None,
             action="auth.login_failed",
             entity=USER_ENTITY,
-            entity_id=known or "",
+            entity_id=known.get("pk") or "",
             changes={"email": email},
             ip=ip,
+            company_id=known.get("company_id"),  # the targeted account's HR sees the attempt
         )
         raise AuthenticationFailed("Invalid email or password.", code="invalid_credentials")
 

@@ -6,20 +6,20 @@ Dukumentigan waa isha keliya ee runta ah ee OmniHR. Code-ku wuxuu raacayaa spec-
 
 ## 1. Scope, assumptions, constraints
 
-OmniHR waa MVP hal organization ah oo daboolaya 12 feature (F01–F12) iyo 7-da tallaabo ee workflow-ga. Waa la deploy-gareynayaa ka hor **Sabti 28 Nov 2026, 16:00 EAT**.
+OmniHR waa MVP multi-tenant ah (row-level, BR-37) oo daboolaya 12 feature (F01–F12) iyo 7-da tallaabo ee workflow-ga. Waa la deploy-gareynayaa ka hor **Sabti 28 Nov 2026, 16:00 EAT**.
 
 **Gudaha scope-ka:** 4 roles, F01–F12, 6 screens (Careers, ATS, Interview board, Employee self-service, HR admin, Reports), REST `/api/v1/` + OpenAPI, PostgreSQL, Nginx + HTTPS, tests, docs.
 
 **Assumptions (A-xx):**
 
-- **A-01 Single tenant:** hal organization (OmniTeckno, fictional data). "Another tenant's data" waxaa loo fasirayaa role-level iyo object-level isolation. Multi-tenancy ma jirto.
+- **A-01 Multi-tenant (row-level):** every business record belongs to one Company; users only see their own company's data. OmniTeckno is the main demo company; Horizon Logistics exists to demonstrate isolation. (D-14 — replaces the earlier single-tenant assumption.)
 - **A-02 Waqtiga:** waxaa lagu kaydiyaa UTC. Taariikhaha ganacsiga (attendance, leave, payroll month) waxaa lagu xisaabiyaa **Africa/Nairobi (EAT)**.
 - **A-03 Toddobaadka shaqada:** Isniin–Jimce (setting `WORK_WEEK`), maalintii 8 saac. Fasaxyada rasmiga ah waxaa lagu kaydiyaa table `PublicHoliday`.
 - **A-04 Lacagta:** USD, `Decimal(12,2)`. Payroll waa **simulated**: lacag lama bixinayo, bank-na laguma xirayo.
 - **A-05 Email:** waa simulated (console/outbox log). Shaqaalaha cusub waxaa la siinayaa temporary password oo HR-ka hal mar loo muujinayo; login-ka koowaad waxaa lagu qasbayaa password beddel.
 - **A-06 Candidates:** user account ma laha. Waxay ka codsadaan Careers (public). Candidate waxaa lagu aqoonsadaa email-kiisa (case-insensitive).
 
-**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), multi-tenancy, PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah.
+**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is stored but **not enforced** (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin).
 
 **Constraints:** React, Django REST Framework, PostgreSQL, Nginx, Linux VPS (waajib). Hal developer, 4 maalmood.
 
@@ -30,7 +30,7 @@ Feature kasta wuxuu leeyahay model, API, roles, screen, sharciyo iyo tests. Feat
 | ID  | Requirement             | Models                                                            | API                                                                    | Roles                          | Screen                                     | Rules              | Tests            |
 | --- | ----------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------ | ------------------------------------------ | ------------------ | ---------------- |
 | F01 | Job requisitions        | Job, Department                                                   | `jobs/` + submit/approve/reject/close                                  | HM abuura, HR ansixiya         | ATS › Requisitions                         | BR-01–BR-03, BR-13 | T-01, T-02, T-03 |
-| F02 | Career applications     | Candidate, Application                                            | `public/jobs/`, `public/applications/`, `applications/`                | Public, HR, HM                 | Careers, ATS › Pipeline                    | BR-04–BR-06        | T-04, T-05, T-06 |
+| F02 | Career applications     | Candidate, Application                                            | `public/companies/{slug}/jobs/`, `public/companies/{slug}/jobs/{id}/`, `public/companies/{slug}/applications/`, `applications/` | Public, HR, HM                 | Careers, ATS › Pipeline                    | BR-04–BR-06, BR-37 | T-04, T-05, T-06 |
 | F03 | Candidate scoring       | CandidateScore                                                    | `applications/{id}/scores/`                                            | HR, HM                         | ATS › Candidate                            | BR-07              | T-07             |
 | F04 | Interview scheduling    | Interview                                                         | `interviews/` + complete/cancel                                        | HR, HM                         | Interview board                            | BR-08              | T-08, T-09       |
 | F05 | Offer letters           | Offer                                                             | `offers/` + submit/approve/send/accept/decline                         | HR (HM read)                   | ATS › Offers                               | BR-09–BR-12        | T-10, T-11, T-12 |
@@ -41,7 +41,7 @@ Feature kasta wuxuu leeyahay model, API, roles, screen, sharciyo iyo tests. Feat
 | F10 | Payroll inputs          | PayrollPeriod, PayrollInput                                       | `payroll-periods/` + generate/submit/approve/return, `payroll-inputs/` | Payroll Officer, HR            | HR admin › Payroll, Self-service › Payslip | BR-26–BR-30        | T-24–T-28        |
 | F11 | Performance reviews     | Review                                                            | `reviews/` + submit/acknowledge                                        | HM, HR, Employee               | HR admin › Reviews, Self-service           | BR-31              | T-29             |
 | F12 | Offboarding             | Offboarding                                                       | `offboardings/` + complete                                             | HR, HM                         | HR admin › Offboarding                     | BR-32              | T-30, T-31       |
-| X01 | Auth & RBAC             | User                                                              | `auth/*`, `me/`                                                        | Dhammaan                       | Login                                      | BR-33, BR-34       | T-32–T-35        |
+| X01 | Auth, RBAC, tenancy     | User, Company                                                     | `auth/*`, `me/` (returns `company`)                                    | Dhammaan                       | Login                                      | BR-33, BR-34, BR-37 | T-32–T-35, T-39, T-40 |
 | X02 | Reports                 | (aggregations)                                                    | `reports/*`                                                            | HR, HM, Payroll                | Reports                                    | BR-35              | T-36             |
 | X03 | Audit trail             | AuditLog                                                          | `audit-logs/`                                                          | HR                             | HR admin › Audit                           | BR-36              | T-37             |
 
@@ -83,10 +83,11 @@ Waxaa jira 36 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. S
 | BR-30     | Separation of duties: qofka diyaariyey (Payroll Officer) ma ansixin karo; HR Admin ayaa ansixiya                                                                                                                                                                                     | `forbidden`                              |
 | BR-31     | Hal review shaqaale kasta period kasta; ratings 1–5; submitted waa read-only; shaqaaluhu wuxuu acknowledge gareeyaa kadib submit                                                                                                                                                     | `invalid_transition`                     |
 | BR-32     | Offboarding: initiate → employee `offboarding`. Complete (on/after last_day) → `terminated`, user is_active=False, refresh tokens blacklist. Records waa la hayaa (delete ma jiro); payroll mustaqbalka waa laga saaraa                                                              | `invalid_transition`                     |
-| BR-33     | Object aan scope-kaaga ku jirin → **404**. Action aan role-kaaga u oggolayn → **403**                                                                                                                                                                                                | `not_found` / `forbidden`                |
+| BR-33     | Object aan scope-kaaga ku jirin → **404**. Action aan role-kaaga u oggolayn → **403**. *Tests: manager vs manager2 tests **ownership** isolation (same company); Horizon vs OmniTeckno tests **tenant** isolation (BR-37).* | `not_found` / `forbidden`                |
 | BR-34     | Login throttle (5/min IP kasta); refresh rotation + blacklist; logout refresh-ka wuu dilaa; must_change_password wuxuu xiraa endpoints kale                                                                                                                                          | `throttled` / `password_change_required` |
 | BR-35     | Reports waxay si toos ah uga xisaabiyaan DB-ga (live), cache ma leh                                                                                                                                                                                                                  | —                                        |
 | BR-36     | AuditLog wuxuu qoraa: actor, action, entity, before/after (fields beddelmay), IP, waqti. **Marna ma qoro:** passwords, tokens, CV file content                                                                                                                                       | —                                        |
+| **BR-37** | Every query is scoped to the user's company; another company's record → **404**; FK ids from another company → **400** (field error); `company` is never taken from the request body | `not_found` |
 
 ## 4. Acceptance criteria
 
@@ -111,33 +112,36 @@ Feature kasta wuxuu leeyahay hal guul iyo ugu yaraan hal fashil oo la muujin kar
 
 ## 5. Data model
 
-Waxaa jira 21 table oo ganacsi ah (19-kii hore iyo LeaveLedger iyo PublicHoliday). Table kasta wuxuu leeyahay `id`, `created_at`, `updated_at`; kuwa ownership-ka lehna waxay leeyihiin `created_by`. Delete-ku waa `PROTECT` meel kasta oo taariikh ah. ERD diagram-ka waxaa laga soo saarayaa models-ka (`graph_models`), sidaas darteed had iyo jeer wuu u dhigmaa code-ka.
+Waxaa jira 22 table oo ganacsi ah (19-kii hore iyo LeaveLedger, PublicHoliday iyo Company). Table kasta wuxuu leeyahay `id`, `created_at`, `updated_at`; kuwa ownership-ka lehna waxay leeyihiin `created_by`. Delete-ku waa `PROTECT` meel kasta oo taariikh ah. ERD diagram-ka waxaa laga soo saarayaa models-ka (`graph_models`), sidaas darteed had iyo jeer wuu u dhigmaa code-ka.
+
+**Multi-tenancy (BR-37, D-14):** every business table carries a `company` FK (`TenantModel`: indexed, `PROTECT`), set by the server from the user and never from the request body. Uniqueness that is per organisation includes `company` (e.g. `unique(company, employee_no)`); uniques on a tenant-owned parent FK (e.g. `unique(job, candidate)`) are per company already. Exceptions: `User.email` stays **globally** unique (simpler login); `AuditLog.company` is nullable (entries not attributable to a company, e.g. a failed login for an unknown email).
 
 ### Entities iyo xiriirrada
 
 | Entity         | Fields muhiim ah                                                                                                                            | FK / xiriir                                                             | Constraints, indexes                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| User           | email, full_name, role, is_active, must_change_password                                                                                     | —                                                                       | email unique (lower)                                                         |
-| Department     | name                                                                                                                                        | head → User                                                             | name unique                                                                  |
+| Company        | name, slug, is_active                                                                                                                       | —                                                                       | slug unique                                                                  |
+| User           | email, full_name, role, is_active, must_change_password                                                                                     | company → Company (required unless superuser)                           | email unique (lower) — global; check company not null unless superuser       |
+| Department     | name                                                                                                                                        | head → User                                                             | unique(company, name)                                                        |
 | Job            | title, description, headcount, salary_min/max, status, closes_at, approved_at, reject_reason                                                | department → Department; hiring_manager, approved_by → User             | check min ≤ max; check headcount ≥ 1; idx(status)                            |
-| Candidate      | full_name, email, phone, cv_file                                                                                                            | —                                                                       | email unique (lower)                                                         |
+| Candidate      | full_name, email, phone, cv_file                                                                                                            | —                                                                       | unique(company, lower(email)) — each company owns its candidates             |
 | Application    | status, cover_letter, source, rejected_reason                                                                                               | job → Job; candidate → Candidate                                        | unique(job, candidate); idx(job, status)                                     |
 | CandidateScore | skills, experience, culture (1–5), comment                                                                                                  | application → Application; scorer → User                                | unique(application, scorer); check 1–5                                       |
 | Interview      | scheduled_at, duration_min, mode, location, status, feedback, rating                                                                        | application → Application; interviewer → User                           | idx(interviewer, scheduled_at)                                               |
 | Offer          | salary, start_date, status, sent_at, expires_at, responded_at                                                                               | application 1:1; approved_by → User                                     | unique(application)                                                          |
-| Employee       | employee_no, job_title, hire_date, base_salary, status, phone, address                                                                      | user 1:1; department → Department; manager → Employee; offer 1:1 (null) | employee_no unique; idx(status)                                              |
+| Employee       | employee_no, job_title, hire_date, base_salary, status, phone, address                                                                      | user 1:1; department → Department; manager → Employee; offer 1:1 (null) | unique(company, employee_no); idx(status)                                    |
 | OnboardingTask | title, owner_role, required, due_date, completed_at                                                                                         | employee → Employee; completed_by → User                                | idx(employee)                                                                |
-| PublicHoliday  | date, name                                                                                                                                  | —                                                                       | date unique                                                                  |
-| LeaveType      | name, annual_days, is_paid, requires_balance                                                                                                | —                                                                       | name unique                                                                  |
+| PublicHoliday  | date, name                                                                                                                                  | —                                                                       | unique(company, date)                                                        |
+| LeaveType      | name, annual_days, is_paid, requires_balance                                                                                                | —                                                                       | unique(company, name)                                                        |
 | LeaveBalance   | year, entitled, used, pending                                                                                                               | employee → Employee; leave_type → LeaveType                             | unique(employee, type, year); **check used + pending ≤ entitled**; check ≥ 0 |
 | LeaveLedger    | kind (grant, reserve, release, deduct, restore, adjust), days, note                                                                         | balance → LeaveBalance; request → LeaveRequest (null); actor → User     | idx(balance)                                                                 |
 | LeaveRequest   | start_date, end_date, days, reason, status, decision_note                                                                                   | employee → Employee; leave_type → LeaveType; decided_by → User          | check end ≥ start; idx(employee, status)                                     |
 | Attendance     | date, clock_in, clock_out, hours, status, correction_reason                                                                                 | employee → Employee; corrected_by → User                                | unique(employee, date)                                                       |
-| PayrollPeriod  | month (YYYY-MM-01), status, submitted_at, approved_at, return_note                                                                          | prepared_by, approved_by → User                                         | month unique                                                                 |
+| PayrollPeriod  | month (YYYY-MM-01), status, submitted_at, approved_at, return_note                                                                          | prepared_by, approved_by → User                                         | unique(company, month)                                                       |
 | PayrollInput   | working_days, days_worked, base, overtime_hours, overtime_pay, allowances, unpaid_days, unpaid_deduction, tax, other_deductions, gross, net | period → PayrollPeriod; employee → Employee                             | unique(period, employee); check net ≥ 0                                      |
 | Review         | period (e.g. 2026-H2), ratings (JSON), goals, comments, status                                                                              | employee → Employee; reviewer → User                                    | unique(employee, period)                                                     |
 | Offboarding    | last_day, reason, checklist (JSON), status                                                                                                  | employee 1:1; initiated_by → User                                       | unique(employee)                                                             |
-| AuditLog       | action, entity, entity_id, changes (JSON), ip, created_at                                                                                   | actor → User (null)                                                     | append-only; idx(entity, entity_id)                                          |
+| AuditLog       | action, entity, entity_id, changes (JSON), ip, created_at                                                                                   | actor → User (null); company → Company (null)                           | append-only; idx(entity, entity_id)                                          |
 
 **Sida records-ka la isugu xiro (joins):** Candidate → Application → Offer → Employee → (LeaveRequest, Attendance, PayrollInput, Review, Offboarding). Employee-ga wuxuu xusuustaa `offer`-kii laga abuuray, sidaas darteed sooyaalka hiring-ka waa la raadraaci karaa.
 
@@ -199,7 +203,7 @@ Xisaab kasta waa function saafi ah (pure function) oo ku jira `calculations.py`,
 
 ## 7. RBAC iyo security
 
-Permissions-ka waxaa lagu adkeeyaa laba lakab: **role** (DRF permission class, action kasta) iyo **object scope** (`get_queryset` ayaa xaddida waxa la arki karo). "Own" = records-ka qofka; "Team" = shaqaalaha uu manager u yahay; "Own jobs" = job-yada uu hiring_manager u yahay.
+Permissions-ka waxaa lagu adkeeyaa saddex lakab: **tenant** (`TenantScopedViewSetMixin`: `company = user.company` marka hore, BR-37), **role** (DRF permission class, action kasta) iyo **object scope** (`get_queryset` ayaa xaddida waxa la arki karo). "Own" = records-ka qofka; "Team" = shaqaalaha uu manager u yahay; "Own jobs" = job-yada uu hiring_manager u yahay.
 
 | Resource                                            | HR Admin                              | Hiring Manager                          | Employee                                   | Payroll Officer              |
 | --------------------------------------------------- | ------------------------------------- | --------------------------------------- | ------------------------------------------ | ---------------------------- |
@@ -225,6 +229,7 @@ Permissions-ka waxaa lagu adkeeyaa laba lakab: **role** (DRF permission class, a
 - [ ] CSRF: refresh/logout (cookie-based) waxay u baahan yihiin `X-CSRFToken` (double-submit); API-ga kale waa Bearer
 - [ ] Login throttle 5/daqiiqo IP kasta; public applications throttle 10/saac IP kasta
 - [ ] Object-level isolation: 404 meel kasta (BR-33); tests role kasta
+- [ ] Tenant isolation (BR-37): every non-public API view uses `TenantScopedViewSetMixin` (guard test); client FK ids go through `TenantPrimaryKeyRelatedField`; Horizon vs OmniTeckno tests
 - [ ] Input: serializers + model constraints; ORM kaliya (raw SQL ma jiro, trigger-ka mooyee); React wuxuu escape-gareeyaa output-ka (`dangerouslySetInnerHTML` ma jiro)
 - [ ] Uploads: PDF magic bytes, ≤ 5 MB, UUID filename, `MEDIA_ROOT` private, download-ku wuxuu maraa view auth leh (`X-Accel-Redirect`)
 - [ ] Production: `DEBUG=False`, `ALLOWED_HOSTS`, `SECURE_*` (HSTS, SSL redirect, secure cookies), `X-Frame-Options`, `Referrer-Policy`, CSP aasaasi ah (Nginx)
@@ -241,7 +246,7 @@ API contract-ka buuxa waa OpenAPI-ga laga soo saaro code-ka (`/api/v1/schema/`, 
 - **Base:** `/api/v1/`, JSON, `snake_case`, taariikhaha ISO 8601.
 - **Liisaska:** `?page=1&page_size=20` (max 100), `?search=`, filters (`?status=open&department=3`), `?ordering=-created_at`. Response: `{count, next, previous, results}`.
 - **Status transitions:** `POST /{resource}/{id}/{action}/` (tusaale `jobs/12/approve/`). PATCH status ma beddeli karo.
-- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro · 409 business rule (transition, lock, duplicate) · 429 throttle.
+- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro / company kale (BR-37) · 409 business rule (transition, lock, duplicate) · 429 throttle.
 - **Error format (mid keliya):**
 
 ```json
@@ -255,6 +260,7 @@ API contract-ka buuxa waa OpenAPI-ga laga soo saaro code-ka (`/api/v1/schema/`, 
 ```
 
 - **Frontend:** `fields` → error-ka field-ka hoostiisa; `message` → toast; 403 → bogga "permission denied"; 401 → refresh mar keliya, haddii uu fashilo → login.
+- **Public (Careers, no auth), scoped by company slug:** `GET public/companies/{slug}/jobs/`, `GET public/companies/{slug}/jobs/{id}/`, `POST public/companies/{slug}/applications/` (implemented in S1). Unknown slug or a job of another company → 404.
 - **Health:** `GET /health/` → `{"status": "ok", "db": "ok"}` (DB ping).
 
 ## 9. Test plan
@@ -304,10 +310,12 @@ Coverage-ka waxaa lagu cabbiraa sharciyada, ma aha tirada tests-ka: **BR kasta o
 | T-32 | Login 6 jeer → 429                                                           | BR-34        |
 | T-33 | Refresh kadib logout → 401                                                   | BR-34        |
 | T-34 | Refresh token hore kadib rotation → 401                                      | BR-34        |
-| T-35 | Role kasta × endpoint matrix (403/404)                                       | BR-33        |
+| T-35 | Role kasta × endpoint matrix (403/404). *Note (S0-c): the **ownership** part (manager vs manager2, own jobs → 404) is delivered in **S1-a1** when Job exists; tenant tests (T-39, Horizon vs OmniTeckno) are **not** ownership proof.* | BR-33        |
 | T-36 | Leave approve → reports summary isla markiiba wuu is-beddelaa                | BR-35        |
 | T-37 | Transition → AuditLog entry; password ma ku jiro                             | BR-36        |
 | T-38 | **Integration:** workflow-ga oo dhan 7 tallaabo                              | Dhammaan     |
+| T-39 | Tenant isolation: Horizon HR sees only Horizon records; OmniTeckno record list/detail/update/delete → 404 | BR-37        |
+| T-40 | Cross-tenant FK id (tenant model or User) → 400 field error; `company` in body ignored         | BR-37        |
 
 Amarka: `pytest --cov` (README-ga ayuu ku jiraa). Manual: acceptance criteria-da (Qaybta 4) waxaa lagu tijaabinayaa URL-ka live-ka ah Jimce.
 
@@ -346,7 +354,7 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | ---- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
 | D-01 | Stack: React + Vite, DRF, PostgreSQL 16, Nginx, Gunicorn (systemd)               | Assignment + video cad                                                   | Approved                           |
 | D-02 | Vertical slices; design hal mar                                                  | Khaladaadka integration goor hore                                        | Approved                           |
-| D-03 | Single tenant, object-level isolation (404)                                      | A-01                                                                     | Approved                           |
+| D-03 | Single tenant, object-level isolation (404)                                      | A-01 (old)                                                               | **Superseded by D-14 (24 Nov)**    |
 | D-04 | JWT: access memory, refresh httpOnly cookie + CSRF + rotation                    | XSS iyo CSRF labadaba                                                    | Approved                           |
 | D-05 | Leave ledger + `pending` field                                                   | Audit iyo sixitaan                                                       | Approved                           |
 | D-06 | Payroll lock: app layer + PostgreSQL trigger                                     | BR-29 jid kasta                                                          | Approved                           |
@@ -357,3 +365,4 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-11 | Brand: blue #00AEFF (logo), buttons/links #0077B6, ink #0B1220; tokens brand.css | Logo rasmiga ah; #00AEFF + qoraal cad wuxuu ku dhacayaa WCAG AA (2.47:1) | Approved                           |
 | D-12 | Self-service menu waxaa arka 4-ta role oo dhan (HR, HM, Payroll sidoo kale waa shaqaale)  | S2 seed-ku wuxuu siinayaa Employee records                               | **Approved (24 Nov)**              |
 | D-13 | Frontend: JavaScript (TypeScript ma jiro), Vitest ma jiro                         | Waqti; `npm run build` + manual verify                                   | **Approved (24 Nov)**              |
+| D-14 | Row-level multi-tenancy (Company FK + scoped querysets), replaces single-tenant A-01 | Assessment: "cannot access another tenant's data"; cheapest before any HR model (S0-c) | **Approved (24 Nov)** |

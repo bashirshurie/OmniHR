@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 class HealthView(APIView):
     """GET /health/ → {"status": "ok", "db": "ok"} with a real DB round-trip."""
 
+    tenant_exempt = "Public liveness probe; reads no business data."
     authentication_classes: list = []
     permission_classes = [AllowAny]
 

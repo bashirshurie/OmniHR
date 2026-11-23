@@ -36,6 +36,7 @@ def test_login_returns_access_in_body_and_refresh_in_httponly_cookie(make_user):
         "full_name": user.full_name,
         "role": "HR_ADMIN",
         "must_change_password": False,
+        "company": {"id": user.company.id, "name": user.company.name, "slug": user.company.slug},
     }
     cookie = res.cookies["refresh"]
     assert cookie.value

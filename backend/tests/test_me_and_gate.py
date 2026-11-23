@@ -25,6 +25,7 @@ def test_me_returns_current_user_for_every_role(auth_client, role):
         "full_name": user.full_name,
         "role": role,
         "must_change_password": False,
+        "company": {"id": user.company.id, "name": user.company.name, "slug": user.company.slug},
     }
 
 

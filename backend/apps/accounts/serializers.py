@@ -1,12 +1,23 @@
 from rest_framework import serializers
 
+from apps.organization.models import Company
+
 from .models import User
 
 
+class CompanySummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Company
+        fields = ["id", "name", "slug"]
+        read_only_fields = fields
+
+
 class MeSerializer(serializers.ModelSerializer):
+    company = CompanySummarySerializer(read_only=True, allow_null=True)
+
     class Meta:
         model = User
-        fields = ["id", "email", "full_name", "role", "must_change_password"]
+        fields = ["id", "email", "full_name", "role", "must_change_password", "company"]
         read_only_fields = fields
 
 

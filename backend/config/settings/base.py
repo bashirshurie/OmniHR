@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "corsheaders",
     # local
     "apps.core",
+    "apps.organization",
     "apps.accounts",
     "apps.audit",
 ]
