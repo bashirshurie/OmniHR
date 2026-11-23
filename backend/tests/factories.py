@@ -1,7 +1,12 @@
+from datetime import timedelta
+from decimal import Decimal
+
 import factory
+from django.utils import timezone
 
 from apps.accounts.models import Role, User
-from apps.organization.models import Company
+from apps.organization.models import Company, Department
+from apps.recruitment.models import Application, ApplicationStatus, Candidate, Job, JobStatus
 
 DEFAULT_PASSWORD = "Str0ng!Passw0rd"
 DEFAULT_COMPANY_SLUG = "acme-test"
@@ -37,3 +42,54 @@ class UserFactory(factory.django.DjangoModelFactory):
         self.set_password(extracted or DEFAULT_PASSWORD)
         if create:
             self.save(update_fields=["password"])
+
+
+def default_company():
+    return CompanyFactory(slug=DEFAULT_COMPANY_SLUG, name="Acme Test Co")
+
+
+class DepartmentFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Department
+
+    company = factory.LazyFunction(default_company)
+    name = factory.Sequence(lambda n: f"Department {n}")
+
+
+class JobFactory(factory.django.DjangoModelFactory):
+    """An open job closing in 30 days; its department and hiring manager share its company."""
+
+    class Meta:
+        model = Job
+
+    company = factory.LazyFunction(default_company)
+    title = factory.Sequence(lambda n: f"Job {n}")
+    description = "Fictional job."
+    department = factory.LazyAttribute(lambda o: DepartmentFactory(company=o.company))
+    hiring_manager = factory.LazyAttribute(
+        lambda o: UserFactory(company=o.company, role=Role.HIRING_MANAGER)
+    )
+    headcount = 1
+    salary_min = Decimal("1000.00")
+    salary_max = Decimal("2000.00")
+    status = JobStatus.OPEN
+    closes_on = factory.LazyFunction(lambda: timezone.localdate() + timedelta(days=30))
+
+
+class CandidateFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Candidate
+
+    company = factory.LazyFunction(default_company)
+    full_name = factory.Faker("name")
+    email = factory.Sequence(lambda n: f"candidate{n}@example.com")
+
+
+class ApplicationFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Application
+
+    job = factory.SubFactory(JobFactory)
+    company = factory.SelfAttribute("job.company")
+    candidate = factory.LazyAttribute(lambda o: CandidateFactory(company=o.company))
+    status = ApplicationStatus.APPLIED

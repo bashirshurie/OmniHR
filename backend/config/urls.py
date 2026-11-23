@@ -7,6 +7,8 @@ from apps.core.views import HealthView
 api_v1 = [
     path("", include("apps.accounts.urls")),
     path("", include("apps.audit.urls")),
+    path("", include("apps.organization.urls")),
+    path("", include("apps.recruitment.urls")),
     path("schema/", SpectacularAPIView.as_view(), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
 ]

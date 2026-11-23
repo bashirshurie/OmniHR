@@ -2,6 +2,7 @@
 
 import pytest
 from django.core.management import call_command
+from django.db import models
 from django.db.utils import OperationalError
 from rest_framework.test import APIClient
 
@@ -126,12 +127,15 @@ def test_seed_demo_is_idempotent(capsys):
     call_command("seed_demo")
     call_command("seed_demo")
 
-    assert User.objects.count() == 5
+    assert User.objects.count() == 6
     assert Company.objects.count() == 2
     omni = Company.objects.get(slug="omniteckno")
     horizon = Company.objects.get(slug="horizon")
     assert (omni.name, horizon.name) == ("OmniTeckno", "Horizon Logistics")
-    assert sorted(omni.users.values_list("role", flat=True)) == sorted(Role.values)
+    assert sorted(omni.users.values_list("role", flat=True)) == sorted(
+        [*Role.values, Role.HIRING_MANAGER]  # manager + manager2 (ownership isolation demo)
+    )
+    assert omni.users.filter(email="manager2@omnihr.demo", role=Role.HIRING_MANAGER).exists()
     assert list(horizon.users.values_list("email", "role")) == [("hr@horizon.demo", Role.HR_ADMIN)]
     out = capsys.readouterr().out
     assert "Demo@12345" in out and "hr@omnihr.demo" in out and "hr@horizon.demo" in out
@@ -166,7 +170,7 @@ def test_seed_demo_keeps_existing_passwords_by_default(capsys):
     call_command("seed_demo")
     out = capsys.readouterr().out
     states = _seed_states(out)
-    assert len(states) == 5 and set(states.values()) == {"exists"}
+    assert len(states) == 6 and set(states.values()) == {"exists"}
     assert "Demo@12345" not in out  # nothing was set, so no password is printed
     hr.refresh_from_db()
     assert hr.check_password("My-Own#Pass-2026")
@@ -181,6 +185,37 @@ def test_seed_demo_reset_passwords_flag(capsys):
 
     call_command("seed_demo", "--reset-passwords")
     states = _seed_states(capsys.readouterr().out)
-    assert len(states) == 5 and set(states.values()) == {"password reset"}
+    assert len(states) == 6 and set(states.values()) == {"password reset"}
     for user in User.objects.all():
         assert user.check_password("Demo@12345")
+
+
+def test_seed_demo_recruitment_data_is_idempotent(capsys):
+    from apps.organization.models import Department
+    from apps.recruitment.models import Application, Candidate, Job
+
+    call_command("seed_demo")
+    call_command("seed_demo")
+    omni = Company.objects.get(slug="omniteckno")
+    horizon = Company.objects.get(slug="horizon")
+
+    assert Department.objects.filter(company=omni).count() == 3
+    jobs = Job.objects.filter(company=omni)
+    assert sorted(jobs.values_list("status", flat=True)) == sorted(
+        ["open", "open", "pending_approval", "draft", "closed", "rejected"]
+    )
+    managers = set(jobs.values_list("hiring_manager__email", flat=True))
+    assert managers == {"manager@omnihr.demo", "manager2@omnihr.demo"}
+    assert Candidate.objects.filter(company=omni).count() == 20
+    omni_apps = Application.objects.filter(company=omni)
+    assert omni_apps.count() == 30
+    assert {"applied", "screening", "interview", "rejected"} <= set(omni_apps.values_list("status", flat=True))
+    for application in omni_apps:
+        with application.cv_file.open("rb") as handle:
+            assert handle.read(5) == b"%PDF-"
+
+    assert Job.objects.filter(company=horizon, status="open").count() == 1
+    assert Application.objects.filter(company=horizon).count() == 2
+    # every application belongs to the company of its job and candidate
+    assert not Application.objects.exclude(company=models.F("job__company")).exists()
+    assert not Application.objects.exclude(company=models.F("candidate__company")).exists()

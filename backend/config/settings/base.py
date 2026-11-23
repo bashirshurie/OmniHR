@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     "apps.organization",
     "apps.accounts",
     "apps.audit",
+    "apps.recruitment",
 ]
 
 MIDDLEWARE = [
@@ -109,7 +110,15 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-MEDIA_ROOT = BASE_DIR / "media"
+# Private: never served directly (no MEDIA_URL route). CVs are downloaded through an
+# authorised view (BR-06); in production Nginx serves them via X-Accel-Redirect from an
+# `internal` location mapped to X_ACCEL_PREFIX.
+MEDIA_ROOT = env.path("MEDIA_ROOT", default=BASE_DIR / "media")
+USE_X_ACCEL = env.bool("USE_X_ACCEL", default=False)
+X_ACCEL_PREFIX = "/protected-media/"
+
+# BR-06: CV uploads
+CV_MAX_BYTES = 5 * 1024 * 1024
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -136,6 +145,7 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
     "DEFAULT_THROTTLE_RATES": {
         "login": "5/min",
+        "public_apply": "10/hour",
     },
     # Nginx sits in front of Gunicorn: take the client IP from X-Forwarded-For.
     "NUM_PROXIES": env.int("NUM_PROXIES", default=1),
@@ -170,6 +180,10 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "JobStatusEnum": "apps.recruitment.models.JobStatus",
+        "ApplicationStatusEnum": "apps.recruitment.models.ApplicationStatus",
+    },
 }
 
 LOGGING = {

@@ -62,6 +62,7 @@ python manage.py runserver            # http://localhost:8000
 | ----------------- | --------------- | -------------------- |
 | OmniTeckno        | HR Admin        | hr@omnihr.demo       |
 | OmniTeckno        | Hiring Manager  | manager@omnihr.demo  |
+| OmniTeckno        | Hiring Manager  | manager2@omnihr.demo |
 | OmniTeckno        | Employee        | employee@omnihr.demo |
 | OmniTeckno        | Payroll Officer | payroll@omnihr.demo  |
 | Horizon Logistics | HR Admin        | hr@horizon.demo      |
@@ -76,6 +77,12 @@ python manage.py seed_demo --reset-passwords   # status: "password reset"
 
 Horizon Logistics exists to demonstrate tenant isolation (BR-37): its users never see
 OmniTeckno data.
+
+The seed also creates fictional recruitment data: OmniTeckno has 3 departments, 6 jobs split
+between `manager` and `manager2` (so each Hiring Manager only sees their own, BR-33), 20
+candidates and 30 applications with small dummy PDF CVs; Horizon has 1 open job and 2
+applications. Existing records are never overwritten. CVs are stored privately under
+`MEDIA_ROOT/cvs/` and are only downloadable through `GET /api/v1/applications/{id}/cv/`.
 
 ## 4. Useful URLs
 

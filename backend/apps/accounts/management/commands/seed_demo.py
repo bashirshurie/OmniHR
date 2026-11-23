@@ -11,6 +11,7 @@ from django.db import transaction
 
 from apps.accounts.models import Role, User
 from apps.organization.models import Company
+from apps.recruitment.seed import seed_recruitment
 
 DEMO_PASSWORD = "Demo@12345"
 
@@ -23,6 +24,7 @@ DEMO_COMPANIES = {
 DEMO_USERS = [
     ("omniteckno", "hr@omnihr.demo", "Amina Warsame", Role.HR_ADMIN),
     ("omniteckno", "manager@omnihr.demo", "Daniel Otieno", Role.HIRING_MANAGER),
+    ("omniteckno", "manager2@omnihr.demo", "Mercy Achieng", Role.HIRING_MANAGER),
     ("omniteckno", "employee@omnihr.demo", "Faith Njeri", Role.EMPLOYEE),
     ("omniteckno", "payroll@omnihr.demo", "Hassan Abdi", Role.PAYROLL_OFFICER),
     ("horizon", "hr@horizon.demo", "Grace Mutua", Role.HR_ADMIN),
@@ -49,6 +51,7 @@ class Command(BaseCommand):
             )
 
         rows = []
+        users = {}
         for slug, email, full_name, role in DEMO_USERS:
             user, created = User.objects.update_or_create(
                 email=email,
@@ -60,6 +63,7 @@ class Command(BaseCommand):
                     "must_change_password": False,
                 },
             )
+            users[email] = user
             if created or reset_passwords:
                 user.set_password(DEMO_PASSWORD)
                 user.save(update_fields=["password", "updated_at"])
@@ -74,3 +78,22 @@ class Command(BaseCommand):
         self.stdout.write("-" * len(header))
         for company, role_label, email, password, state in rows:
             self.stdout.write(f"{company:<18} {role_label:<16} {email:<24} {password:<12} {state}")
+
+        summary = seed_recruitment(
+            omniteckno=companies["omniteckno"],
+            horizon=companies["horizon"],
+            users={
+                "hr": users["hr@omnihr.demo"],
+                "manager": users["manager@omnihr.demo"],
+                "manager2": users["manager2@omnihr.demo"],
+                "horizon_hr": users["hr@horizon.demo"],
+            },
+        )
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Recruitment demo data (fictional):"))
+        for company, counts in summary.items():
+            self.stdout.write(
+                f"{company:<18} departments={counts['departments']} jobs={counts['jobs']} "
+                f"candidates={counts['candidates']} applications={counts['applications']} "
+                f"(new: {counts['applications_created']})"
+            )

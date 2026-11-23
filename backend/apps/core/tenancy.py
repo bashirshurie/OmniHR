@@ -14,6 +14,7 @@ Guard (tests/test_tenancy.py): every API view must use one of the mixins above, 
 `tenant_exempt = "<reason>"` on the class itself (not inherited).
 """
 
+from django.db.models import UniqueConstraint
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
@@ -81,7 +82,10 @@ class TenantPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
 
 
 class TenantModelSerializer(serializers.ModelSerializer):
-    """ModelSerializer whose FK fields are tenant-scoped and whose `company` is never writable."""
+    """ModelSerializer whose FK fields are tenant-scoped and whose `company` is never writable.
+
+    Per-company UniqueConstraints (`fields=[company, ...]`) are checked here as a 400 field error:
+    DRF cannot build its own validator for them because `company` is not client input."""
 
     serializer_related_field = TenantPrimaryKeyRelatedField
 
@@ -90,3 +94,38 @@ class TenantModelSerializer(serializers.ModelSerializer):
         if TENANT_FIELD in fields:
             fields[TENANT_FIELD] = serializers.PrimaryKeyRelatedField(read_only=True)
         return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        self._validate_company_unique(attrs)
+        return attrs
+
+    def _validate_company_unique(self, attrs):
+        model = self.Meta.model
+        request = self.context.get("request")
+        company_id = user_company_id(getattr(request, "user", None))
+        if company_id is None:
+            return
+        for constraint in model._meta.constraints:
+            names = list(getattr(constraint, "fields", ()) or ())
+            if (
+                not isinstance(constraint, UniqueConstraint)
+                or TENANT_FIELD not in names
+                or constraint.condition is not None
+            ):
+                continue
+            others = [n for n in names if n != TENANT_FIELD]
+            if not any(n in attrs for n in others):
+                continue  # untouched by this request
+            lookup = {f"{TENANT_FIELD}_id": company_id}
+            for name in others:
+                lookup[name] = attrs[name] if name in attrs else getattr(self.instance, name, None)
+            queryset = model._default_manager.filter(**lookup)
+            if self.instance is not None:
+                queryset = queryset.exclude(pk=self.instance.pk)
+            if queryset.exists():
+                field = next(n for n in others if n in attrs)
+                raise serializers.ValidationError(
+                    {field: [f"A {model._meta.verbose_name} with this {field} already exists."]},
+                    code="unique",
+                )

@@ -334,3 +334,19 @@ def test_cross_tenant_user_fk_id_is_rejected(auth_client, omni, horizon):
 
 def test_anonymous_client_gets_401_not_data(db):
     assert APIClient().get(AUDIT_URL).status_code == 401
+
+
+@pytest.mark.urls("tests.testapp.urls")
+def test_per_company_unique_is_a_400_field_error_not_a_500(auth_client, omni, horizon):
+    Folder.objects.create(company=omni, name="Inbox")  # same name, other tenant: no conflict
+    client, _ = auth_client(Role.HR_ADMIN, company=horizon)
+    assert client.post(FOLDERS_URL, {"name": "Inbox"}, format="json").status_code == 201
+
+    res = client.post(FOLDERS_URL, {"name": "Inbox"}, format="json")
+    assert res.status_code == 400
+    assert set(res.data["error"]["fields"]) == {"name"}
+
+    other = client.post(FOLDERS_URL, {"name": "Other"}, format="json").data["id"]
+    res = client.patch(f"{FOLDERS_URL}{other}/", {"name": "Inbox"}, format="json")
+    assert res.status_code == 400
+    assert client.patch(f"{FOLDERS_URL}{other}/", {"name": "Other"}, format="json").status_code == 200

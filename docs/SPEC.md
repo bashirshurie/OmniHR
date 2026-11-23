@@ -19,7 +19,7 @@ OmniHR waa MVP multi-tenant ah (row-level, BR-37) oo daboolaya 12 feature (F01�
 - **A-05 Email:** waa simulated (console/outbox log). Shaqaalaha cusub waxaa la siinayaa temporary password oo HR-ka hal mar loo muujinayo; login-ka koowaad waxaa lagu qasbayaa password beddel.
 - **A-06 Candidates:** user account ma laha. Waxay ka codsadaan Careers (public). Candidate waxaa lagu aqoonsadaa email-kiisa (case-insensitive).
 
-**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is stored but **not enforced** (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin).
+**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is enforced **only** on public Careers (inactive slug → 404); it does **not** block login (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin).
 
 **Constraints:** React, Django REST Framework, PostgreSQL, Nginx, Linux VPS (waajib). Hal developer, 4 maalmood.
 
@@ -29,7 +29,7 @@ Feature kasta wuxuu leeyahay model, API, roles, screen, sharciyo iyo tests. Feat
 
 | ID  | Requirement             | Models                                                            | API                                                                    | Roles                          | Screen                                     | Rules              | Tests            |
 | --- | ----------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------ | ------------------------------------------ | ------------------ | ---------------- |
-| F01 | Job requisitions        | Job, Department                                                   | `jobs/` + submit/approve/reject/close                                  | HM abuura, HR ansixiya         | ATS › Requisitions                         | BR-01–BR-03, BR-13 | T-01, T-02, T-03 |
+| F01 | Job requisitions        | Job, Department                                                   | `jobs/` + submit/approve/reject/revise/close, `departments/` | HM abuura, HR ansixiya | ATS › Requisitions | BR-01–BR-03, BR-13, BR-38, BR-39 | T-01, T-02, T-03 |
 | F02 | Career applications     | Candidate, Application                                            | `public/companies/{slug}/jobs/`, `public/companies/{slug}/jobs/{id}/`, `public/companies/{slug}/applications/`, `applications/` | Public, HR, HM                 | Careers, ATS › Pipeline                    | BR-04–BR-06, BR-37 | T-04, T-05, T-06 |
 | F03 | Candidate scoring       | CandidateScore                                                    | `applications/{id}/scores/`                                            | HR, HM                         | ATS › Candidate                            | BR-07              | T-07             |
 | F04 | Interview scheduling    | Interview                                                         | `interviews/` + complete/cancel                                        | HR, HM                         | Interview board                            | BR-08              | T-08, T-09       |
@@ -47,15 +47,15 @@ Feature kasta wuxuu leeyahay model, API, roles, screen, sharciyo iyo tests. Feat
 
 ## 3. Business rules catalogue
 
-Waxaa jira 36 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. Sharci kasta waxaa lagu adkeeyaa **server-ka** (service layer), frontend-kuna wuxuu kaliya muujinayaa error-ka.
+Waxaa jira 39 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. Sharci kasta waxaa lagu adkeeyaa **server-ka** (service layer), frontend-kuna wuxuu kaliya muujinayaa error-ka.
 
 | ID        | Sharciga                                                                                                                                                                                                                                                                             | Error code                               |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| **BR-01** | Job wuxuu Careers ka muuqdaa codsiyona qaataa kaliya marka `status = open` (HR Admin ayaa ansixiyey)                                                                                                                                                                                 | `job_not_open`                           |
+| **BR-01** | Job wuxuu Careers ka muuqdaa codsiyona qaataa kaliya marka `status = open` (HR Admin ayaa ansixiyey) **iyo** today (Africa/Nairobi) ≤ `closes_on` (open through the end of that day) | `job_not_open` |
 | BR-02     | Kaliya HR Admin ayaa approve/reject garayn kara job; reject wuxuu u baahan yahay sabab                                                                                                                                                                                               | `forbidden`                              |
-| BR-03     | headcount ≥ 1; salary_min ≤ salary_max; closes_at waa mustaqbal                                                                                                                                                                                                                      | field errors                             |
+| BR-03     | headcount ≥ 1; salary_min ≤ salary_max; `closes_on` (date) ≥ today (Africa/Nairobi). Checked on create/edit and again at submit and approve | field errors |
 | BR-04     | Candidate kasta hal mar ayuu job codsan karaa (unique job+candidate). Email jira → Candidate-ka hore ayaa dib loo isticmaalaa                                                                                                                                                        | `duplicate_application`                  |
-| BR-05     | Codsi waxaa la aqbalaa kaliya inta job-ku open yahay iyo ka hor closes_at                                                                                                                                                                                                            | `job_not_open`                           |
+| BR-05     | Codsi waxaa la aqbalaa kaliya inta job-ku open yahay iyo today (Africa/Nairobi) ≤ `closes_on` | `job_not_open` |
 | BR-06     | CV: PDF kaliya (magic bytes la hubiyo), ≤ 5 MB, magac random ah, kaydin private ah                                                                                                                                                                                                   | `invalid_file`                           |
 | BR-07     | Score 1–5 criterion kasta; hal score scorer kasta; kaliya marka application-ku screening/interview yahay                                                                                                                                                                             | `invalid_stage`                          |
 | BR-08     | Interview: application screening/interview ah; waqti mustaqbal ah; interviewer-ku waqtigaas kama mashquulsana. Jadwalayntu application-ka waxay u gudbisaa `interview`                                                                                                               | `interviewer_conflict`                   |
@@ -88,6 +88,8 @@ Waxaa jira 36 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. S
 | BR-35     | Reports waxay si toos ah uga xisaabiyaan DB-ga (live), cache ma leh                                                                                                                                                                                                                  | —                                        |
 | BR-36     | AuditLog wuxuu qoraa: actor, action, entity, before/after (fields beddelmay), IP, waqti. **Marna ma qoro:** passwords, tokens, CV file content                                                                                                                                       | —                                        |
 | **BR-37** | Every query is scoped to the user's company; another company's record → **404**; FK ids from another company → **400** (field error); `company` is never taken from the request body | `not_found` |
+| BR-38     | Job waxaa la edit/delete gareyn karaa kaliya marka `draft` (owner HM). Rejected job → HM `revise` → `draft` | `job_not_editable` (409) |
+| BR-39     | Department ay records kale (jobs, employees) isticmaalaan lama tirtiri karo | `department_in_use` (409) |
 
 ## 4. Acceptance criteria
 
@@ -123,9 +125,9 @@ Waxaa jira 22 table oo ganacsi ah (19-kii hore iyo LeaveLedger, PublicHoliday iy
 | Company        | name, slug, is_active                                                                                                                       | —                                                                       | slug unique                                                                  |
 | User           | email, full_name, role, is_active, must_change_password                                                                                     | company → Company (required unless superuser)                           | email unique (lower) — global; check company not null unless superuser       |
 | Department     | name                                                                                                                                        | head → User                                                             | unique(company, name)                                                        |
-| Job            | title, description, headcount, salary_min/max, status, closes_at, approved_at, reject_reason                                                | department → Department; hiring_manager, approved_by → User             | check min ≤ max; check headcount ≥ 1; idx(status)                            |
-| Candidate      | full_name, email, phone, cv_file                                                                                                            | —                                                                       | unique(company, lower(email)) — each company owns its candidates             |
-| Application    | status, cover_letter, source, rejected_reason                                                                                               | job → Job; candidate → Candidate                                        | unique(job, candidate); idx(job, status)                                     |
+| Job            | title, description, headcount, salary_min/max, status, closes_on (date, EAT), approved_at, reject_reason                                                | department → Department; hiring_manager, approved_by → User             | check min ≤ max; check headcount ≥ 1; idx(status)                            |
+| Candidate      | full_name, email, phone                                                                                                                     | —                                                                       | unique(company, lower(email)) — each company owns its candidates             |
+| Application    | status, cover_letter, source, rejected_reason, cv_file (the CV sent with this application; private, UUID name) | job → Job; candidate → Candidate | unique(company, job, candidate); idx(job, status) |
 | CandidateScore | skills, experience, culture (1–5), comment                                                                                                  | application → Application; scorer → User                                | unique(application, scorer); check 1–5                                       |
 | Interview      | scheduled_at, duration_min, mode, location, status, feedback, rating                                                                        | application → Application; interviewer → User                           | idx(interviewer, scheduled_at)                                               |
 | Offer          | salary, start_date, status, sent_at, expires_at, responded_at                                                                               | application 1:1; approved_by → User                                     | unique(application)                                                          |
@@ -149,7 +151,7 @@ Waxaa jira 22 table oo ganacsi ah (19-kii hore iyo LeaveLedger, PublicHoliday iy
 
 | Entity        | Transitions                                                                            | Cidda                                            |
 | ------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Job           | draft → pending_approval → open → closed · pending_approval → rejected → draft         | HM submit; HR approve/reject/close               |
+| Job           | draft → pending_approval → open → closed · pending_approval → rejected → draft         | HM submit/revise; HR approve/reject/close               |
 | Application   | applied → screening → interview → offered → hired · (mid kasta) → rejected / withdrawn | HR, HM                                           |
 | Interview     | scheduled → completed / cancelled / no_show                                            | HR, interviewer                                  |
 | Offer         | draft → pending_approval → approved → sent → accepted / declined / expired             | HR; accept/decline = HR oo candidate-ka matalaya |
@@ -246,7 +248,7 @@ API contract-ka buuxa waa OpenAPI-ga laga soo saaro code-ka (`/api/v1/schema/`, 
 - **Base:** `/api/v1/`, JSON, `snake_case`, taariikhaha ISO 8601.
 - **Liisaska:** `?page=1&page_size=20` (max 100), `?search=`, filters (`?status=open&department=3`), `?ordering=-created_at`. Response: `{count, next, previous, results}`.
 - **Status transitions:** `POST /{resource}/{id}/{action}/` (tusaale `jobs/12/approve/`). PATCH status ma beddeli karo.
-- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro / company kale (BR-37) · 409 business rule (transition, lock, duplicate) · 429 throttle.
+- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro / company kale (BR-37) · 409 business rule (transition, lock, duplicate, `job_not_editable`, `department_in_use`) · 429 throttle.
 - **Error format (mid keliya):**
 
 ```json
@@ -366,3 +368,6 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-12 | Self-service menu waxaa arka 4-ta role oo dhan (HR, HM, Payroll sidoo kale waa shaqaale)  | S2 seed-ku wuxuu siinayaa Employee records                               | **Approved (24 Nov)**              |
 | D-13 | Frontend: JavaScript (TypeScript ma jiro), Vitest ma jiro                         | Waqti; `npm run build` + manual verify                                   | **Approved (24 Nov)**              |
 | D-14 | Row-level multi-tenancy (Company FK + scoped querysets), replaces single-tenant A-01 | Assessment: "cannot access another tenant's data"; cheapest before any HR model (S0-c) | **Approved (24 Nov)** |
+| D-15 | CV is stored per Application (`Application.cv_file`); Candidate has no file | A candidate may apply to several jobs (BR-04); each application keeps the CV it was sent with | **Approved (24 Nov)** |
+| D-16 | `Job.closes_on` is a date (Africa/Nairobi), open through the end of that day | Simpler for HR forms; matches business dates (A-02) | **Approved (24 Nov)** |
+| D-17 | Owner HM `revise` action: rejected → draft | The state machine had no actor for rejected → draft | **Approved (24 Nov)** |
