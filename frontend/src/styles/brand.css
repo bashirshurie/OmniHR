@@ -1,0 +1,50 @@
+/* OmniHR — OmniTeckno brand tokens
+ * Sources: official OmniTeckno logo (brand blue sampled = #00AEFF) and
+ * omniteckno.com hero section (navy gradient #050A14 / #081226, border #1A2844).
+ * Rule: components use these variables only — no hard-coded hex values.
+ */
+:root {
+  /* Brand */
+  --omni-blue: #00AEFF;        /* logo blue: accents, active nav, charts, on dark surfaces (8.5:1 on black) */
+  --omni-blue-600: #0077B6;    /* primary buttons & links on white (white text 4.87:1, WCAG AA) */
+  --omni-blue-700: #006BA6;    /* hover / pressed (5.75:1) */
+  --omni-blue-50: #E6F7FF;     /* tinted backgrounds, selected rows */
+  --omni-blue-100: #CCEFFF;
+
+  /* Navy (from omniteckno.com) */
+  --omni-navy-950: #050A14;    /* login hero, deepest surface */
+  --omni-navy-900: #081226;    /* sidebar */
+  --omni-navy-border: #1A2844; /* borders on dark surfaces */
+  --omni-ink: #0B1220;         /* headings and body text on light surfaces (18.7:1 on white) */
+  --omni-white: #FFFFFF;
+
+  /* Neutrals */
+  --omni-bg: #F5F7FA;          /* app background */
+  --omni-surface: #FFFFFF;     /* cards, tables, forms */
+  --omni-border: #E2E8F0;
+  --omni-text: #0B1220;
+  --omni-text-muted: #5B6475;
+
+  /* Status (neutral, not brand) */
+  --omni-success: #15803D;
+  --omni-warning: #B45309;
+  --omni-danger: #B91C1C;
+  --omni-info: var(--omni-blue-600);
+
+  /* Typography — standard system font stack (decision: no custom web font) */
+  --omni-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Shape */
+  --omni-radius: 8px;
+  --omni-radius-lg: 12px;
+  --omni-focus-ring: 0 0 0 3px rgba(0, 174, 255, 0.45);
+}
+
+/* Usage map
+ * Sidebar: bg --omni-navy-900, logo-on-dark.png, active item text/bar --omni-blue
+ * Login: left panel linear-gradient(180deg, --omni-navy-950, --omni-navy-900) + logo-on-dark.png; right panel white form
+ * Top bar / pages: bg --omni-bg, cards --omni-surface, logo-on-light.png where needed
+ * Primary button: bg --omni-blue-600, hover --omni-blue-700, text white
+ * Links: --omni-blue-600
+ * Never: white text on --omni-blue (2.47:1, fails AA); --omni-blue as body text on white
+ */

@@ -1,0 +1,357 @@
+# OmniHR — Engineering Spec v1.0
+
+Nov 23, 2026 · Bashir Abdinasir&#32;
+
+Dukumentigan waa isha keliya ee runta ah ee OmniHR. Code-ku wuxuu raacayaa spec-ka; isbeddel kasta oo spec-ka ah wuxuu marka hore galayaa Decision Log-ka.
+
+## 1. Scope, assumptions, constraints
+
+OmniHR waa MVP hal organization ah oo daboolaya 12 feature (F01–F12) iyo 7-da tallaabo ee workflow-ga. Waa la deploy-gareynayaa ka hor **Sabti 28 Nov 2026, 16:00 EAT**.
+
+**Gudaha scope-ka:** 4 roles, F01–F12, 6 screens (Careers, ATS, Interview board, Employee self-service, HR admin, Reports), REST `/api/v1/` + OpenAPI, PostgreSQL, Nginx + HTTPS, tests, docs.
+
+**Assumptions (A-xx):**
+
+- **A-01 Single tenant:** hal organization (OmniTeckno, fictional data). "Another tenant's data" waxaa loo fasirayaa role-level iyo object-level isolation. Multi-tenancy ma jirto.
+- **A-02 Waqtiga:** waxaa lagu kaydiyaa UTC. Taariikhaha ganacsiga (attendance, leave, payroll month) waxaa lagu xisaabiyaa **Africa/Nairobi (EAT)**.
+- **A-03 Toddobaadka shaqada:** Isniin–Jimce (setting `WORK_WEEK`), maalintii 8 saac. Fasaxyada rasmiga ah waxaa lagu kaydiyaa table `PublicHoliday`.
+- **A-04 Lacagta:** USD, `Decimal(12,2)`. Payroll waa **simulated**: lacag lama bixinayo, bank-na laguma xirayo.
+- **A-05 Email:** waa simulated (console/outbox log). Shaqaalaha cusub waxaa la siinayaa temporary password oo HR-ka hal mar loo muujinayo; login-ka koowaad waxaa lagu qasbayaa password beddel.
+- **A-06 Candidates:** user account ma laha. Waxay ka codsadaan Careers (public). Candidate waxaa lagu aqoonsadaa email-kiisa (case-insensitive).
+
+**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), multi-tenancy, PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah.
+
+**Constraints:** React, Django REST Framework, PostgreSQL, Nginx, Linux VPS (waajib). Hal developer, 4 maalmood.
+
+## 2. Requirements Traceability Matrix
+
+Feature kasta wuxuu leeyahay model, API, roles, screen, sharciyo iyo tests. Feature waa "done" kaliya marka 6-da column oo dhan la xaqiijiyo.
+
+| ID  | Requirement             | Models                                                            | API                                                                    | Roles                          | Screen                                     | Rules              | Tests            |
+| --- | ----------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------ | ------------------------------------------ | ------------------ | ---------------- |
+| F01 | Job requisitions        | Job, Department                                                   | `jobs/` + submit/approve/reject/close                                  | HM abuura, HR ansixiya         | ATS › Requisitions                         | BR-01–BR-03, BR-13 | T-01, T-02, T-03 |
+| F02 | Career applications     | Candidate, Application                                            | `public/jobs/`, `public/applications/`, `applications/`                | Public, HR, HM                 | Careers, ATS › Pipeline                    | BR-04–BR-06        | T-04, T-05, T-06 |
+| F03 | Candidate scoring       | CandidateScore                                                    | `applications/{id}/scores/`                                            | HR, HM                         | ATS › Candidate                            | BR-07              | T-07             |
+| F04 | Interview scheduling    | Interview                                                         | `interviews/` + complete/cancel                                        | HR, HM                         | Interview board                            | BR-08              | T-08, T-09       |
+| F05 | Offer letters           | Offer                                                             | `offers/` + submit/approve/send/accept/decline                         | HR (HM read)                   | ATS › Offers                               | BR-09–BR-12        | T-10, T-11, T-12 |
+| F06 | Onboarding checklist    | OnboardingTask                                                    | `onboarding-tasks/` + complete                                         | HR, HM, Employee               | HR admin › Onboarding, Self-service        | BR-14, BR-15       | T-13, T-14       |
+| F07 | Employee profiles       | Employee, User                                                    | `employees/`, `me/`                                                    | HR, HM (team), Employee (self) | HR admin › Employees, Self-service         | BR-16, BR-33       | T-15, T-16       |
+| F08 | Leave requests          | LeaveType, LeaveBalance, LeaveLedger, LeaveRequest, PublicHoliday | `leave-*/` + approve/reject/cancel                                     | Employee, HM, HR               | Self-service › Leave, HR admin › Approvals | BR-17–BR-22        | T-17–T-21        |
+| F09 | Attendance & timesheets | Attendance                                                        | `attendance/` + clock-in/out, `timesheets/`                            | Employee, HM, HR               | Self-service › Attendance, HR admin        | BR-23–BR-25        | T-22, T-23       |
+| F10 | Payroll inputs          | PayrollPeriod, PayrollInput                                       | `payroll-periods/` + generate/submit/approve/return, `payroll-inputs/` | Payroll Officer, HR            | HR admin › Payroll, Self-service › Payslip | BR-26–BR-30        | T-24–T-28        |
+| F11 | Performance reviews     | Review                                                            | `reviews/` + submit/acknowledge                                        | HM, HR, Employee               | HR admin › Reviews, Self-service           | BR-31              | T-29             |
+| F12 | Offboarding             | Offboarding                                                       | `offboardings/` + complete                                             | HR, HM                         | HR admin › Offboarding                     | BR-32              | T-30, T-31       |
+| X01 | Auth & RBAC             | User                                                              | `auth/*`, `me/`                                                        | Dhammaan                       | Login                                      | BR-33, BR-34       | T-32–T-35        |
+| X02 | Reports                 | (aggregations)                                                    | `reports/*`                                                            | HR, HM, Payroll                | Reports                                    | BR-35              | T-36             |
+| X03 | Audit trail             | AuditLog                                                          | `audit-logs/`                                                          | HR                             | HR admin › Audit                           | BR-36              | T-37             |
+
+## 3. Business rules catalogue
+
+Waxaa jira 36 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. Sharci kasta waxaa lagu adkeeyaa **server-ka** (service layer), frontend-kuna wuxuu kaliya muujinayaa error-ka.
+
+| ID        | Sharciga                                                                                                                                                                                                                                                                             | Error code                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| **BR-01** | Job wuxuu Careers ka muuqdaa codsiyona qaataa kaliya marka `status = open` (HR Admin ayaa ansixiyey)                                                                                                                                                                                 | `job_not_open`                           |
+| BR-02     | Kaliya HR Admin ayaa approve/reject garayn kara job; reject wuxuu u baahan yahay sabab                                                                                                                                                                                               | `forbidden`                              |
+| BR-03     | headcount ≥ 1; salary_min ≤ salary_max; closes_at waa mustaqbal                                                                                                                                                                                                                      | field errors                             |
+| BR-04     | Candidate kasta hal mar ayuu job codsan karaa (unique job+candidate). Email jira → Candidate-ka hore ayaa dib loo isticmaalaa                                                                                                                                                        | `duplicate_application`                  |
+| BR-05     | Codsi waxaa la aqbalaa kaliya inta job-ku open yahay iyo ka hor closes_at                                                                                                                                                                                                            | `job_not_open`                           |
+| BR-06     | CV: PDF kaliya (magic bytes la hubiyo), ≤ 5 MB, magac random ah, kaydin private ah                                                                                                                                                                                                   | `invalid_file`                           |
+| BR-07     | Score 1–5 criterion kasta; hal score scorer kasta; kaliya marka application-ku screening/interview yahay                                                                                                                                                                             | `invalid_stage`                          |
+| BR-08     | Interview: application screening/interview ah; waqti mustaqbal ah; interviewer-ku waqtigaas kama mashquulsana. Jadwalayntu application-ka waxay u gudbisaa `interview`                                                                                                               | `interviewer_conflict`                   |
+| BR-09     | Offer: application `interview` ah oo leh ≥ 1 interview completed; hal offer active ah; mushaharku wuxuu ku jiraa range-ka job-ka                                                                                                                                                     | `offer_not_allowed`                      |
+| BR-10     | Offer waa inuu HR approve helaa ka hor send; `expires_at` = send + 7 maalmood; accept kadib expiry → `expired`                                                                                                                                                                       | `offer_expired`                          |
+| BR-11     | Accept waa **idempotent**: accept labaad wuxuu soo celinayaa natiijadii hore, duplicate ma abuuro. Accept on declined/expired → 409                                                                                                                                                  | `invalid_transition`                     |
+| BR-12     | Offer declined → application `rejected` (reason: offer_declined); job-ku open ayuu ahaanayaa                                                                                                                                                                                         | —                                        |
+| BR-13     | Marka hired = headcount, job-ka si toos ah ayaa loo xiraa (`closed`)                                                                                                                                                                                                                 | —                                        |
+| BR-14     | Offer accepted → hal transaction: User (EMPLOYEE, temp password, must_change_password), Employee (`onboarding`, employee_no `OMN-0001`), onboarding tasks (template), leave balances (prorated). Email User ahaan u jira oo Employee leh → 409, wax walbana waa la rollback-gareeyaa | `email_in_use`                           |
+| BR-15     | Marka dhammaan required onboarding tasks la dhammeeyo, Employee-ku wuxuu si toos ah u noqdaa `active`                                                                                                                                                                                | —                                        |
+| BR-16     | employee_no waa unique, lama beddeli karo                                                                                                                                                                                                                                            | field error                              |
+| BR-17     | Maalmaha fasaxa = maalmaha shaqada start→end (inclusive), aan ku jirin weekends iyo PublicHoliday                                                                                                                                                                                    | —                                        |
+| BR-18     | end ≥ start; ≥ 1 maalin shaqo; start ≥ maanta (HR backdate kara); kuma dhici karo request kale oo pending/approved ah                                                                                                                                                                | `leave_overlap`                          |
+| **BR-19** | Available = entitled − used − pending. Submit-ka iyo approve-ka (row lock) labadaba waa la hubiyaa; balance-ku **marna kama yaraan karo 0** (DB check)                                                                                                                               | `insufficient_balance`                   |
+| BR-20     | Approver = manager-ka shaqaalaha ama HR; qofna ma ansixin karo request-kiisa                                                                                                                                                                                                         | `forbidden`                              |
+| BR-21     | Approved leave waa la cancel-gareyn karaa ka hor start; maalmaha waa la soo celiyaa                                                                                                                                                                                                  | `invalid_transition`                     |
+| BR-22     | Isbeddel kasta oo balance ah wuxuu qorayaa LeaveLedger entry (grant, deduct, restore, adjust) iyo reference                                                                                                                                                                          | —                                        |
+| BR-23     | Hal attendance record maalintii (EAT). Clock-in hal mar; clock-out wuxuu u baahan yahay clock-in, waana inuu ka dambeeyaa                                                                                                                                                            | `already_clocked_in`                     |
+| BR-24     | Clock-out la'aan → `incomplete`. Sixitaanka waxaa sameeya HR oo sabab qora (audited)                                                                                                                                                                                                 | —                                        |
+| BR-25     | Clock-in laguma samayn karo maalin approved leave ah                                                                                                                                                                                                                                 | `on_leave`                               |
+| BR-26     | Hal PayrollPeriod bishii. Generate wuxuu abuuraa input employee kasta oo bishaas shaqeeyey (prorated)                                                                                                                                                                                | `period_exists`                          |
+| BR-27     | Lacagaha waxaa lagu xisaabiyaa formula-da Qaybta 6, Decimal, ROUND_HALF_UP                                                                                                                                                                                                           | —                                        |
+| BR-28     | Inputs waa la edit-gareyn karaa kaliya `draft`. Submit → `in_review` (read-only); HR approve ama return → `draft` (comment leh)                                                                                                                                                      | `invalid_transition`                     |
+| **BR-29** | Period `approved` ah: update/delete lama oggola **jid kasta** (API, admin, bulk QuerySet, iyo PostgreSQL trigger)                                                                                                                                                                    | `payroll_locked` (409)                   |
+| BR-30     | Separation of duties: qofka diyaariyey (Payroll Officer) ma ansixin karo; HR Admin ayaa ansixiya                                                                                                                                                                                     | `forbidden`                              |
+| BR-31     | Hal review shaqaale kasta period kasta; ratings 1–5; submitted waa read-only; shaqaaluhu wuxuu acknowledge gareeyaa kadib submit                                                                                                                                                     | `invalid_transition`                     |
+| BR-32     | Offboarding: initiate → employee `offboarding`. Complete (on/after last_day) → `terminated`, user is_active=False, refresh tokens blacklist. Records waa la hayaa (delete ma jiro); payroll mustaqbalka waa laga saaraa                                                              | `invalid_transition`                     |
+| BR-33     | Object aan scope-kaaga ku jirin → **404**. Action aan role-kaaga u oggolayn → **403**                                                                                                                                                                                                | `not_found` / `forbidden`                |
+| BR-34     | Login throttle (5/min IP kasta); refresh rotation + blacklist; logout refresh-ka wuu dilaa; must_change_password wuxuu xiraa endpoints kale                                                                                                                                          | `throttled` / `password_change_required` |
+| BR-35     | Reports waxay si toos ah uga xisaabiyaan DB-ga (live), cache ma leh                                                                                                                                                                                                                  | —                                        |
+| BR-36     | AuditLog wuxuu qoraa: actor, action, entity, before/after (fields beddelmay), IP, waqti. **Marna ma qoro:** passwords, tokens, CV file content                                                                                                                                       | —                                        |
+
+## 4. Acceptance criteria
+
+Feature kasta wuxuu leeyahay hal guul iyo ugu yaraan hal fashil oo la muujin karo. Labaduba waa inay ka shaqeeyaan URL-ka live-ka ah. Sidoo kale, liis kasta wuxuu leeyahay search, filter, pagination iyo empty state.
+
+| ID  | Guul (waa inay dhacdaa)                                                                                                   | Fashil (waa in la diidaa, error cad)                                                                                                   |
+| --- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| F01 | HM wuxuu abuuraa job → submit → HR approve → status `open`, Careers ka muuqda; badge iyo counts-ku waa is-beddelaan       | Job `draft`/`pending` ah Careers kama muuqdo; HM approve ma samayn karo (403); salary_min > salary_max → field error                   |
+| F02 | Candidate ayaa CV PDF ah ku codsada → confirmation; HR/HM wuxuu ku arkaa pipeline-ka `applied`                            | Codsi labaad isla email → `duplicate_application`; .exe/.docx ama > 5 MB → `invalid_file`; job closed → `job_not_open`                 |
+| F03 | HM wuxuu score siiyaa (1–5 × 3) → celceliska candidate-ka ayaa la cusbooneysiiyaa                                         | Score 6 → field error; score labaad isla scorer → update (duplicate ma jiro)                                                           |
+| F04 | Interview waa la jadwaleeyaa → application `interview`; board-ka ayuu ka muuqdaa; complete + feedback                     | Waqti hore → field error; interviewer isla waqtiga mashquul ah → `interviewer_conflict`                                                |
+| F05 | Offer draft → approve → send → accept → application `hired`, employee la abuuray                                          | Offer aan interview completed lahayn → `offer_not_allowed`; accept labaad → isla natiijo, duplicate ma jiro; expired → `offer_expired` |
+| F06 | Employee cusub wuxuu leeyahay 6 task; marka la dhammeeyo dhammaan → `active`                                              | Employee ma dhammayn karo task HR-ka loo xilsaaray (403)                                                                               |
+| F07 | HR wuxuu raadin karaa/filter gareyn karaa employees; shaqaaluhu wuxuu arkaa profile-kiisa, contact-kana wuu beddeli karaa | Employee A wuxuu codsadaa profile-ka B → 404; employee ma beddeli karo salary-giisa                                                    |
+| F08 | Request 3 maalmood → pending (balance reserved) → approve → balance −3, ledger entry                                      | Request ka badan available → `insufficient_balance`; isku dhac → `leave_overlap`; approve naftiisa → 403                               |
+| F09 | Clock-in → clock-out → hours la xisaabiyey; timesheet-ka bisha ayaa muujiya                                               | Clock-in labaad → `already_clocked_in`; clock-in maalin fasax ah → `on_leave`                                                          |
+| F10 | Generate → inputs → edit draft → submit → HR approve → 🔒 locked; payslip-ka shaqaalaha ayaa muuqda                       | Edit kadib approve → 409 `payroll_locked`; Payroll Officer approve → 403; employee payslip qof kale → 404                              |
+| F11 | HM wuxuu abuuraa review → submit → shaqaaluhu acknowledge                                                                 | Review labaad isla period → field error; edit kadib submit → `invalid_transition`                                                      |
+| F12 | Initiate → checklist → complete → `terminated`; user-ku login ma samayn karo; records waa jiraan                          | Complete ka hor last_day → `invalid_transition`; employee terminated payroll-ka cusub kuma jiro                                        |
+| X01 | Login role kasta → menu ku habboon; refresh browser → isla session iyo isla xog                                           | 6 login khaldan/daqiiqo → `throttled`; refresh token kadib logout → 401                                                                |
+| X02 | Job cusub ama leave approved → report-ku isla markiiba wuu is-beddelaa                                                    | Employee reports ma arko (403)                                                                                                         |
+
+## 5. Data model
+
+Waxaa jira 21 table oo ganacsi ah (19-kii hore iyo LeaveLedger iyo PublicHoliday). Table kasta wuxuu leeyahay `id`, `created_at`, `updated_at`; kuwa ownership-ka lehna waxay leeyihiin `created_by`. Delete-ku waa `PROTECT` meel kasta oo taariikh ah. ERD diagram-ka waxaa laga soo saarayaa models-ka (`graph_models`), sidaas darteed had iyo jeer wuu u dhigmaa code-ka.
+
+### Entities iyo xiriirrada
+
+| Entity         | Fields muhiim ah                                                                                                                            | FK / xiriir                                                             | Constraints, indexes                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| User           | email, full_name, role, is_active, must_change_password                                                                                     | —                                                                       | email unique (lower)                                                         |
+| Department     | name                                                                                                                                        | head → User                                                             | name unique                                                                  |
+| Job            | title, description, headcount, salary_min/max, status, closes_at, approved_at, reject_reason                                                | department → Department; hiring_manager, approved_by → User             | check min ≤ max; check headcount ≥ 1; idx(status)                            |
+| Candidate      | full_name, email, phone, cv_file                                                                                                            | —                                                                       | email unique (lower)                                                         |
+| Application    | status, cover_letter, source, rejected_reason                                                                                               | job → Job; candidate → Candidate                                        | unique(job, candidate); idx(job, status)                                     |
+| CandidateScore | skills, experience, culture (1–5), comment                                                                                                  | application → Application; scorer → User                                | unique(application, scorer); check 1–5                                       |
+| Interview      | scheduled_at, duration_min, mode, location, status, feedback, rating                                                                        | application → Application; interviewer → User                           | idx(interviewer, scheduled_at)                                               |
+| Offer          | salary, start_date, status, sent_at, expires_at, responded_at                                                                               | application 1:1; approved_by → User                                     | unique(application)                                                          |
+| Employee       | employee_no, job_title, hire_date, base_salary, status, phone, address                                                                      | user 1:1; department → Department; manager → Employee; offer 1:1 (null) | employee_no unique; idx(status)                                              |
+| OnboardingTask | title, owner_role, required, due_date, completed_at                                                                                         | employee → Employee; completed_by → User                                | idx(employee)                                                                |
+| PublicHoliday  | date, name                                                                                                                                  | —                                                                       | date unique                                                                  |
+| LeaveType      | name, annual_days, is_paid, requires_balance                                                                                                | —                                                                       | name unique                                                                  |
+| LeaveBalance   | year, entitled, used, pending                                                                                                               | employee → Employee; leave_type → LeaveType                             | unique(employee, type, year); **check used + pending ≤ entitled**; check ≥ 0 |
+| LeaveLedger    | kind (grant, reserve, release, deduct, restore, adjust), days, note                                                                         | balance → LeaveBalance; request → LeaveRequest (null); actor → User     | idx(balance)                                                                 |
+| LeaveRequest   | start_date, end_date, days, reason, status, decision_note                                                                                   | employee → Employee; leave_type → LeaveType; decided_by → User          | check end ≥ start; idx(employee, status)                                     |
+| Attendance     | date, clock_in, clock_out, hours, status, correction_reason                                                                                 | employee → Employee; corrected_by → User                                | unique(employee, date)                                                       |
+| PayrollPeriod  | month (YYYY-MM-01), status, submitted_at, approved_at, return_note                                                                          | prepared_by, approved_by → User                                         | month unique                                                                 |
+| PayrollInput   | working_days, days_worked, base, overtime_hours, overtime_pay, allowances, unpaid_days, unpaid_deduction, tax, other_deductions, gross, net | period → PayrollPeriod; employee → Employee                             | unique(period, employee); check net ≥ 0                                      |
+| Review         | period (e.g. 2026-H2), ratings (JSON), goals, comments, status                                                                              | employee → Employee; reviewer → User                                    | unique(employee, period)                                                     |
+| Offboarding    | last_day, reason, checklist (JSON), status                                                                                                  | employee 1:1; initiated_by → User                                       | unique(employee)                                                             |
+| AuditLog       | action, entity, entity_id, changes (JSON), ip, created_at                                                                                   | actor → User (null)                                                     | append-only; idx(entity, entity_id)                                          |
+
+**Sida records-ka la isugu xiro (joins):** Candidate → Application → Offer → Employee → (LeaveRequest, Attendance, PayrollInput, Review, Offboarding). Employee-ga wuxuu xusuustaa `offer`-kii laga abuuray, sidaas darteed sooyaalka hiring-ka waa la raadraaci karaa.
+
+### State machines
+
+| Entity        | Transitions                                                                            | Cidda                                            |
+| ------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Job           | draft → pending_approval → open → closed · pending_approval → rejected → draft         | HM submit; HR approve/reject/close               |
+| Application   | applied → screening → interview → offered → hired · (mid kasta) → rejected / withdrawn | HR, HM                                           |
+| Interview     | scheduled → completed / cancelled / no_show                                            | HR, interviewer                                  |
+| Offer         | draft → pending_approval → approved → sent → accepted / declined / expired             | HR; accept/decline = HR oo candidate-ka matalaya |
+| Employee      | onboarding → active → offboarding → terminated                                         | System (BR-15), HR                               |
+| LeaveRequest  | pending → approved / rejected / cancelled · approved → cancelled (ka hor start)        | Employee, manager, HR                            |
+| Attendance    | open → complete / incomplete → corrected                                               | Employee, system, HR                             |
+| PayrollPeriod | draft → in_review → approved 🔒 · in_review → draft (return)                           | Payroll Officer, HR                              |
+| Review        | draft → submitted → acknowledged                                                       | HM/HR, Employee                                  |
+| Offboarding   | initiated → completed                                                                  | HR, HM                                           |
+
+Transition kasta wuxuu maraa `transition(obj, to, actor)` oo hubiya map-ka kor ku xusan, ku dhex jira `transaction.atomic`, kuna qora AuditLog. Status-ka si toos ah (PATCH) looma beddeli karo.
+
+## 6. Formulas
+
+Xisaab kasta waa function saafi ah (pure function) oo ku jira `calculations.py`, waxaana lagu tijaabiyaa tusaalaha hoose. Lacagta waxaa la round-gareeyaa heer component (2 decimals, ROUND_HALF_UP), kadibna waa la isku daraa.
+
+### Leave
+
+- **Maalmaha fasaxa (BR-17):** tirada taariikhaha `d` ee \[start, end\] ee maalin shaqo ah (`WORK_WEEK`) oo aan ku jirin `PublicHoliday`.
+- **Available (BR-19):** `entitled − used − pending`. Submit: pending += days (ledger `reserve`). Approve: pending −= days, used += days (`release` + `deduct`). Reject/cancel pending: pending −= days (`release`). Cancel approved: used −= days (`restore`).
+- **Entitlement-ka shaqaale cusub:** `annual_days × bilaha haray (bisha shaqada lagu bilaabay ayaa ku jirta) ÷ 12`, loo round-gareeyo 0.5 ugu dhow. Seed: Annual 21, Sick 10 (paid), Unpaid (balance ma laha).
+
+### Attendance
+
+- **Hours:** `clock_out − clock_in` saacado ahaan, 2 decimals, ugu badnaan 16.
+- **Overtime maalintii:** `max(0, hours − 8)`, kaliya maalmaha `complete` ah.
+
+### Payroll (bishii, shaqaale kasta)
+
+| Qayb             | Formula                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| working_days     | Maalmaha shaqada ee bisha (WORK_WEEK, PublicHoliday laga reebay)                              |
+| days_worked      | Maalmaha shaqada ee u dhexeeya max(hire_date, 1-da bisha) iyo min(last_day, dhammaadka bisha) |
+| prorated_base    | base_salary × days_worked ÷ working_days                                                      |
+| daily_rate       | base_salary ÷ working_days                                                                    |
+| hourly_rate      | daily_rate ÷ 8                                                                                |
+| overtime_pay     | overtime_hours × hourly_rate × 1.5                                                            |
+| unpaid_deduction | unpaid_days (approved, leave type aan paid ahayn) × daily_rate                                |
+| gross            | prorated_base − unpaid_deduction + overtime_pay + allowances                                  |
+| tax (simulated)  | gross × `PAYROLL_TAX_RATE` (default 5%)                                                       |
+| net              | gross − tax − other_deductions; waa inuu ≥ 0 yahay                                            |
+
+**Tusaale la tijaabin karo (T-24):** Nov 2026, 21 maalmood shaqo, fasax rasmi ah ma jiro. base 1,200.00; bisha oo dhan ayuu shaqeeyey; overtime 6 saac; unpaid 2 maalmood; allowances 100.00; other 0.
+
+- daily_rate = 57.142857 · hourly_rate = 7.142857
+- overtime_pay = 6 × 7.142857 × 1.5 = **64.29**
+- unpaid_deduction = 2 × 57.142857 = **114.29**
+- gross = 1,200.00 − 114.29 + 64.29 + 100.00 = **1,250.00**
+- tax = 5% × 1,250.00 = **62.50**
+- net = 1,250.00 − 62.50 − 0 = **1,187.50**
+
+## 7. RBAC iyo security
+
+Permissions-ka waxaa lagu adkeeyaa laba lakab: **role** (DRF permission class, action kasta) iyo **object scope** (`get_queryset` ayaa xaddida waxa la arki karo). "Own" = records-ka qofka; "Team" = shaqaalaha uu manager u yahay; "Own jobs" = job-yada uu hiring_manager u yahay.
+
+| Resource                                            | HR Admin                              | Hiring Manager                          | Employee                                   | Payroll Officer              |
+| --------------------------------------------------- | ------------------------------------- | --------------------------------------- | ------------------------------------------ | ---------------------------- |
+| Jobs                                                | Dhammaan + approve/reject/close       | Own jobs: create, edit (draft), submit  | —                                          | —                            |
+| Applications, scores                                | Dhammaan                              | Own jobs                                | —                                          | —                            |
+| Interviews                                          | Dhammaan                              | Own jobs + kuwa uu interviewer ka yahay | —                                          | —                            |
+| Offers                                              | Create, approve, send, accept/decline | Own jobs (read)                         | —                                          | —                            |
+| Employees                                           | Dhammaan (CRUD)                       | Team (read)                             | Own (read; phone/address edit)             | Read (payroll fields)        |
+| Onboarding tasks                                    | Dhammaan                              | Team                                    | Own (complete tasks `owner_role=EMPLOYEE`) | —                            |
+| Leave                                               | Dhammaan + approve                    | Team approve/reject                     | Own create/cancel                          | Read                         |
+| Attendance                                          | Dhammaan + correct                    | Team (read)                             | Own clock-in/out                           | Read                         |
+| Payroll                                             | Approve / return                      | —                                       | Own payslip (approved kaliya)              | Generate, edit draft, submit |
+| Reviews                                             | Dhammaan                              | Team create/submit                      | Own read + acknowledge                     | —                            |
+| Offboarding                                         | Dhammaan                              | Team initiate                           | Own (read)                                 | Read                         |
+| Reports                                             | Dhammaan                              | Recruitment (own jobs)                  | —                                          | Payroll                      |
+| Audit log                                           | Read                                  | —                                       | —                                          | —                            |
+| Admin/settings (departments, leave types, holidays) | CRUD                                  | Read                                    | Read                                       | Read                         |
+
+### Security checklist
+
+- [ ] Passwords: Argon2 (`argon2-cffi`) + Django password validators
+- [ ] JWT: access 15 daqiiqo (memory); refresh 1 maalin, httpOnly + Secure + SameSite=Strict cookie, path `/api/v1/auth/`; rotation + blacklist
+- [ ] CSRF: refresh/logout (cookie-based) waxay u baahan yihiin `X-CSRFToken` (double-submit); API-ga kale waa Bearer
+- [ ] Login throttle 5/daqiiqo IP kasta; public applications throttle 10/saac IP kasta
+- [ ] Object-level isolation: 404 meel kasta (BR-33); tests role kasta
+- [ ] Input: serializers + model constraints; ORM kaliya (raw SQL ma jiro, trigger-ka mooyee); React wuxuu escape-gareeyaa output-ka (`dangerouslySetInnerHTML` ma jiro)
+- [ ] Uploads: PDF magic bytes, ≤ 5 MB, UUID filename, `MEDIA_ROOT` private, download-ku wuxuu maraa view auth leh (`X-Accel-Redirect`)
+- [ ] Production: `DEBUG=False`, `ALLOWED_HOSTS`, `SECURE_*` (HSTS, SSL redirect, secure cookies), `X-Frame-Options`, `Referrer-Policy`, CSP aasaasi ah (Nginx)
+- [ ] CORS: production waa same-origin (CORS waa xiran yahay); dev kaliya `localhost:5173`
+- [ ] Secrets: `.env` (git-ka kuma jiro), `.env.example` ayaa la soo gudbinayaa
+- [ ] PostgreSQL: `localhost` kaliya, user gaar ah oo aan superuser ahayn
+- [ ] Server: UFW 22/80/443, SSH key kaliya (password login waa xiran yahay)
+- [ ] Audit trail (BR-36); data-du waa fictional oo dhan
+
+## 8. API conventions iyo error standard
+
+API contract-ka buuxa waa OpenAPI-ga laga soo saaro code-ka (`/api/v1/schema/`, Swagger `/api/v1/docs/`), sidaas darteed marna kama duwanaado code-ka. Endpoint-yada liiska waxay ku jiraan RTM-ka (Qaybta 2).
+
+- **Base:** `/api/v1/`, JSON, `snake_case`, taariikhaha ISO 8601.
+- **Liisaska:** `?page=1&page_size=20` (max 100), `?search=`, filters (`?status=open&department=3`), `?ordering=-created_at`. Response: `{count, next, previous, results}`.
+- **Status transitions:** `POST /{resource}/{id}/{action}/` (tusaale `jobs/12/approve/`). PATCH status ma beddeli karo.
+- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro · 409 business rule (transition, lock, duplicate) · 429 throttle.
+- **Error format (mid keliya):**
+
+```json
+{
+  "error": {
+    "code": "insufficient_balance",
+    "message": "Requested 5 days but only 3 are available.",
+    "fields": { "end_date": ["Exceeds available balance."] }
+  }
+}
+```
+
+- **Frontend:** `fields` → error-ka field-ka hoostiisa; `message` → toast; 403 → bogga "permission denied"; 401 → refresh mar keliya, haddii uu fashilo → login.
+- **Health:** `GET /health/` → `{"status": "ok", "db": "ok"}` (DB ping).
+
+## 9. Test plan
+
+Coverage-ka waxaa lagu cabbiraa sharciyada, ma aha tirada tests-ka: **BR kasta oo leh error code wuxuu leeyahay ugu yaraan hal test.** Tests-ku waxay ku socdaan **PostgreSQL** (`pytest-django`, `factory_boy`), maadaama constraints-ka iyo `select_for_update` aysan SQLite ku shaqayn.
+
+| Heer        | Waxa la tijaabinayo                                                               | Qalab              |
+| ----------- | --------------------------------------------------------------------------------- | ------------------ |
+| Unit        | `calculations.py`, transition maps                                                | pytest             |
+| API         | Validation, status codes, error format, pagination/search                         | DRF APIClient      |
+| Permission  | Role × action (403) iyo object isolation (404)                                    | parametrized tests |
+| Integration | Workflow-ga oo dhan: job → apply → interview → offer → employee → leave → payroll | hal test dheer     |
+
+| ID   | Test                                                                         | BR           |
+| ---- | ---------------------------------------------------------------------------- | ------------ |
+| T-01 | Application job aan open ahayn → 409 `job_not_open`                          | BR-01, BR-05 |
+| T-02 | HM approve job → 403                                                         | BR-02        |
+| T-03 | salary_min > salary_max → 400 field error                                    | BR-03        |
+| T-04 | Codsi labaad isla email → 409                                                | BR-04        |
+| T-05 | CV .exe oo loo beddelay .pdf → 400 `invalid_file`                            | BR-06        |
+| T-06 | Public apply → Candidate + Application, applied                              | F02          |
+| T-07 | Score 6 → 400; score labaad = update                                         | BR-07        |
+| T-08 | Interviewer laba interview isla waqti → 409                                  | BR-08        |
+| T-09 | Jadwalayn → application `interview`                                          | BR-08        |
+| T-10 | Offer interview completed la'aan → 409                                       | BR-09        |
+| T-11 | Accept laba jeer → hal Employee, hal User                                    | BR-11, BR-14 |
+| T-12 | Accept offer expired → 409                                                   | BR-10        |
+| T-13 | Accept + email jira oo Employee leh → 409, wax la abuuray ma jiro (rollback) | BR-14        |
+| T-14 | Tasks oo dhan la dhammeeyey → `active`                                       | BR-15        |
+| T-15 | Employee A → profile B → 404                                                 | BR-33        |
+| T-16 | Employee salary beddel → 400/ignored                                         | F07          |
+| T-17 | Leave days: weekend + holiday laga reebay                                    | BR-17        |
+| T-18 | Request isku dhac → 409 `leave_overlap`                                      | BR-18        |
+| T-19 | Request > available → 409; balance marna < 0                                 | BR-19        |
+| T-20 | Laba approve isla mar (concurrency) → hal guul                               | BR-19        |
+| T-21 | Approve naftiisa → 403; cancel approved → restore + ledger                   | BR-20–BR-22  |
+| T-22 | Clock-in labaad → 409                                                        | BR-23        |
+| T-23 | Clock-in maalin fasax → 409 `on_leave`                                       | BR-25        |
+| T-24 | Tusaalaha payroll (Qaybta 6) → net 1,187.50                                  | BR-27        |
+| T-25 | Generate laba jeer isla bil → 409                                            | BR-26        |
+| T-26 | Edit input kadib approve → 409 `payroll_locked` (API)                        | BR-29        |
+| T-27 | Bulk `QuerySet.update()` + raw SQL UPDATE kadib approve → la diiday          | BR-29        |
+| T-28 | Payroll Officer approve → 403                                                | BR-30        |
+| T-29 | Review labaad isla period → 400                                              | BR-31        |
+| T-30 | Offboarding complete → user login 401; records waa jiraan                    | BR-32        |
+| T-31 | Terminated kuma jiro payroll bisha xigta                                     | BR-32        |
+| T-32 | Login 6 jeer → 429                                                           | BR-34        |
+| T-33 | Refresh kadib logout → 401                                                   | BR-34        |
+| T-34 | Refresh token hore kadib rotation → 401                                      | BR-34        |
+| T-35 | Role kasta × endpoint matrix (403/404)                                       | BR-33        |
+| T-36 | Leave approve → reports summary isla markiiba wuu is-beddelaa                | BR-35        |
+| T-37 | Transition → AuditLog entry; password ma ku jiro                             | BR-36        |
+| T-38 | **Integration:** workflow-ga oo dhan 7 tallaabo                              | Dhammaan     |
+
+Amarka: `pytest --cov` (README-ga ayuu ku jiraa). Manual: acceptance criteria-da (Qaybta 4) waxaa lagu tijaabinayaa URL-ka live-ka ah Jimce.
+
+## 10. Slice plan, AI rules, decision log
+
+### Slice plan
+
+Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu maraa: requirements → models + migration → service + API + permissions → tests → UI → integration → manual verify → commit. Slice ma bilaabmo ilaa kii ka horreeyey tests-kiisu cagaar yihiin.
+
+| Slice                            | Waqti                   | Scope                                                                                                                                                                                               | Done marka                                                       |
+| -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| S0 Foundation                    | Talaado 24, subax–galab | Repo, settings, User/roles, JWT + CSRF cookie, `/me`, error handler, scoping base, AuditLog, `transition()`, React scaffold, brand tokens, layout, login, route guards, shared components, PG tests | Role kasta wuu soo galaa, menu-giisa ayuu arkaa; `pytest` cagaar |
+| S0.5 Deploy skeleton             | Talaado 24, habeen      | EC2, UFW, PostgreSQL, Gunicorn, Nginx, certbot, `/health/`                                                                                                                                          | Login wuxuu ka shaqeeyaa URL HTTPS ah                            |
+| S1 Recruitment                   | Arbaco 25               | F01–F05 + Careers, ATS, Interview board                                                                                                                                                             | Workflow 1–4 UI-ga ayuu ka shaqeeyaa; T-01–T-12                  |
+| S2 Onboarding & employees        | Khamiis 26, subax       | F06–F07, offer accept → employee                                                                                                                                                                    | Tallaabada 5; T-13–T-16                                          |
+| S3 Leave & attendance            | Khamiis 26, galab       | F08–F09 + ledger + holidays                                                                                                                                                                         | Tallaabada 6; T-17–T-23                                          |
+| S4 Payroll                       | Jimce 27, subax         | F10 + trigger + payslip                                                                                                                                                                             | Tallaabada 7; T-24–T-28                                          |
+| S5 Reviews, offboarding, reports | Jimce 27, duhur         | F11, F12, Reports                                                                                                                                                                                   | T-29–T-38                                                        |
+| S6 Release                       | Jimce 27, galab–habeen  | Final deploy, seed, README, docs, screenshots, video                                                                                                                                                | Submission checklist oo buuxa                                    |
+| Buffer                           | Sabti 28, subax         | Bugs; dir ka hor **12:00**                                                                                                                                                                          | Email la diray                                                   |
+
+**Cut list (haddii aan ka dib dhacno, sidan u goo):** charts → stat tiles · pipeline kanban → table · attendance correction UI → admin kaliya · F11 UI fudud. 12-ka feature iyo 3-da sharci **lama gooyo**.
+
+### AI working rules
+
+1. Spec-kan waa isha runta. AI ma beddeli karo architecture ama business rule iyadoo aan Decision Log-ka la marin.
+2. Hal task oo cad mar kasta (hal slice-step). AI marka hore wuxuu akhriyaa qaybaha spec-ka iyo files-ka la xiriira.
+3. Isbeddel kasta waxaa laga akhriyaa `git diff` ka hor commit.
+4. Tests waa la ordiyaa; natiijada ayaa la eegaa. "Done" = tests cagaar + manual verify, ma aha AI oo sidaas yiri.
+5. Requirement mugdi ku jira → su'aal ayaa la weydiiyaa, lama qiyaaso.
+6. Commit kasta hal ujeeddo: `feat(leave): enforce BR-19 balance check`.
+
+### Decision log
+
+| ID   | Go'aan                                                                           | Sabab                                                                    | Status                             |
+| ---- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
+| D-01 | Stack: React + Vite, DRF, PostgreSQL 16, Nginx, Gunicorn (systemd)               | Assignment + video cad                                                   | Approved                           |
+| D-02 | Vertical slices; design hal mar                                                  | Khaladaadka integration goor hore                                        | Approved                           |
+| D-03 | Single tenant, object-level isolation (404)                                      | A-01                                                                     | Approved                           |
+| D-04 | JWT: access memory, refresh httpOnly cookie + CSRF + rotation                    | XSS iyo CSRF labadaba                                                    | Approved                           |
+| D-05 | Leave ledger + `pending` field                                                   | Audit iyo sixitaan                                                       | Approved                           |
+| D-06 | Payroll lock: app layer + PostgreSQL trigger                                     | BR-29 jid kasta                                                          | Approved                           |
+| D-07 | Payroll approver = HR Admin (four-eyes)                                          | Separation of duties                                                     | **Approved (23 Nov)**              |
+| D-08 | Toddobaadka shaqada Isniin–Jimce, 8 saac                                         | A-03, configurable                                                       | **Xaqiijin sugaya**                |
+| D-09 | Hosting: AWS EC2 t3.small + DuckDNS + Let's Encrypt                              | Bilaash / credits                                                        | Approved (AWS verification sugaya) |
+| D-10 | Offer letter = HTML print view, PDF ma jiro                                      | Waqti                                                                    | Approved                           |
+| D-11 | Brand: blue #00AEFF (logo), buttons/links #0077B6, ink #0B1220; tokens brand.css | Logo rasmiga ah; #00AEFF + qoraal cad wuxuu ku dhacayaa WCAG AA (2.47:1) | Approved                           |
