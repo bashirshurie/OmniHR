@@ -1,0 +1,17 @@
+# Runtime
+Django==5.2.19
+djangorestframework==3.18.3
+djangorestframework_simplejwt==5.5.1
+django-filter==26.2
+drf-spectacular==0.30.0
+django-environ==0.14.0
+django-cors-headers==4.9.0
+argon2-cffi==25.1.0
+psycopg[binary]==3.3.9
+gunicorn==27.0.1
+
+# Tests
+pytest==9.2.0
+pytest-django==4.14.0
+pytest-cov==7.1.0
+factory_boy==3.3.3

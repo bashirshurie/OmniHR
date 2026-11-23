@@ -1,0 +1,146 @@
+from django.middleware.csrf import get_token, rotate_token
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.core.utils import client_ip
+
+from . import services
+from .cookies import clear_refresh_cookie, enforce_csrf, get_refresh_cookie, set_refresh_cookie
+from .serializers import (
+    AuthTokenResponseSerializer,
+    ChangePasswordSerializer,
+    CsrfResponseSerializer,
+    LoginSerializer,
+    MeSerializer,
+)
+from .throttles import LoginRateThrottle
+
+AUTH_TAG = ["auth"]
+
+
+class CookieAuthView(APIView):
+    """Endpoints authenticated by the refresh cookie (or not at all), not by a Bearer token.
+    A stale Authorization header must not break login/refresh/logout."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def get_authenticate_header(self, request):
+        # Keep 401 as 401 (DRF turns it into 403 when no authenticator offers a header).
+        return 'Bearer realm="api"'
+
+
+def _token_response(user, tokens, request, status_code=status.HTTP_200_OK) -> Response:
+    response = Response(
+        {"access": tokens.access, "user": MeSerializer(user).data}, status=status_code
+    )
+    set_refresh_cookie(response, tokens.refresh)
+    get_token(request._request)  # make sure the CSRF cookie is (re)sent
+    return response
+
+
+@extend_schema(tags=AUTH_TAG, responses=CsrfResponseSerializer)
+class CsrfView(CookieAuthView):
+    """GET auth/csrf/ — sets the csrftoken cookie (readable by JS, CSRF_COOKIE_HTTPONLY=False)."""
+
+    def get(self, request):
+        return Response({"csrf_token": get_token(request._request)})
+
+
+@extend_schema(
+    tags=AUTH_TAG,
+    request=LoginSerializer,
+    responses={
+        200: AuthTokenResponseSerializer,
+        401: OpenApiResponse(description="invalid_credentials"),
+        429: OpenApiResponse(description="throttled (5/min per IP)"),
+    },
+)
+class LoginView(CookieAuthView):
+    """POST auth/login/ — access token in the body; refresh token as an httpOnly cookie."""
+
+    throttle_classes = [LoginRateThrottle]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user, tokens = services.login(
+            email=serializer.validated_data["email"],
+            password=serializer.validated_data["password"],
+            ip=client_ip(request),
+            request=request._request,
+        )
+        rotate_token(request._request)  # new CSRF secret per login
+        return _token_response(user, tokens, request)
+
+
+@extend_schema(
+    tags=AUTH_TAG,
+    request=None,
+    responses={
+        200: AuthTokenResponseSerializer,
+        401: OpenApiResponse(description="token_not_valid"),
+        403: OpenApiResponse(description="csrf_failed"),
+    },
+)
+class RefreshView(CookieAuthView):
+    """POST auth/refresh/ — reads the refresh cookie, requires X-CSRFToken; rotates + blacklists."""
+
+    def post(self, request):
+        enforce_csrf(request)
+        user, tokens = services.refresh(raw_refresh=get_refresh_cookie(request))
+        return _token_response(user, tokens, request)
+
+
+@extend_schema(
+    tags=AUTH_TAG,
+    request=None,
+    responses={204: None, 403: OpenApiResponse(description="csrf_failed")},
+)
+class LogoutView(CookieAuthView):
+    """POST auth/logout/ — blacklists the refresh cookie and clears it. Requires X-CSRFToken."""
+
+    allow_password_change_pending = True
+
+    def post(self, request):
+        enforce_csrf(request)
+        services.logout(raw_refresh=get_refresh_cookie(request), ip=client_ip(request))
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        clear_refresh_cookie(response)
+        return response
+
+
+@extend_schema(
+    tags=AUTH_TAG,
+    request=ChangePasswordSerializer,
+    responses={200: AuthTokenResponseSerializer},
+)
+class ChangePasswordView(APIView):
+    """POST auth/change-password/ — clears must_change_password; other sessions are logged out
+    and this session gets a fresh token pair."""
+
+    allow_password_change_pending = True
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens = services.change_password(
+            user=request.user,
+            current_password=serializer.validated_data["current_password"],
+            new_password=serializer.validated_data["new_password"],
+            ip=client_ip(request),
+        )
+        return _token_response(request.user, tokens, request)
+
+
+@extend_schema(tags=["me"], responses=MeSerializer)
+class MeView(APIView):
+    """GET me/ — the current user."""
+
+    allow_password_change_pending = True
+
+    def get(self, request):
+        return Response(MeSerializer(request.user).data)
