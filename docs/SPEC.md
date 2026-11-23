@@ -355,3 +355,5 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-09 | Hosting: AWS EC2 t3.small + DuckDNS + Let's Encrypt                              | Bilaash / credits                                                        | Approved (AWS verification sugaya) |
 | D-10 | Offer letter = HTML print view, PDF ma jiro                                      | Waqti                                                                    | Approved                           |
 | D-11 | Brand: blue #00AEFF (logo), buttons/links #0077B6, ink #0B1220; tokens brand.css | Logo rasmiga ah; #00AEFF + qoraal cad wuxuu ku dhacayaa WCAG AA (2.47:1) | Approved                           |
+| D-12 | Self-service menu waxaa arka 4-ta role oo dhan (HR, HM, Payroll sidoo kale waa shaqaale)  | S2 seed-ku wuxuu siinayaa Employee records                               | **Approved (24 Nov)**              |
+| D-13 | Frontend: JavaScript (TypeScript ma jiro), Vitest ma jiro                         | Waqti; `npm run build` + manual verify                                   | **Approved (24 Nov)**              |

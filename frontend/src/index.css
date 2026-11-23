@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "./styles/brand.css";
+
+/* Only brand tokens: drop Tailwind's default palette so no other colour can slip in. */
+@theme {
+  --color-*: initial;
+}
+
+/* Brand tokens (brand.css) mapped into Tailwind utilities: bg-primary, text-muted, border-line, ... */
+@theme inline {
+  --color-accent: var(--omni-blue);
+  --color-primary: var(--omni-blue-600);
+  --color-primary-hover: var(--omni-blue-700);
+  --color-primary-50: var(--omni-blue-50);
+  --color-primary-100: var(--omni-blue-100);
+
+  --color-navy-950: var(--omni-navy-950);
+  --color-navy-900: var(--omni-navy-900);
+  --color-navy-border: var(--omni-navy-border);
+  --color-ink: var(--omni-ink);
+  --color-white: var(--omni-white);
+
+  --color-canvas: var(--omni-bg);
+  --color-surface: var(--omni-surface);
+  --color-line: var(--omni-border);
+  --color-text: var(--omni-text);
+  --color-muted: var(--omni-text-muted);
+
+  --color-success: var(--omni-success);
+  --color-warning: var(--omni-warning);
+  --color-danger: var(--omni-danger);
+  --color-info: var(--omni-info);
+
+  --font-sans: var(--omni-font);
+  --radius-omni: var(--omni-radius);
+  --radius-omni-lg: var(--omni-radius-lg);
+  --shadow-focus: var(--omni-focus-ring);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-text antialiased;
+  }
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--omni-focus-ring);
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
