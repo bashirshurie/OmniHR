@@ -2,7 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { RequireAuth, RequireRole } from './auth/guards';
 import AppLayout from './components/layout/AppLayout';
 import { MODULE_ROUTES } from './config/navigation';
-import { ROLES } from './config/roles';
+import { ALL_ROLES, ROLES } from './config/roles';
 import ApplicationDetailPage from './pages/ats/ApplicationDetailPage';
 import OfferDetailPage from './pages/ats/OfferDetailPage';
 import OfferLetterPage from './pages/ats/OfferLetterPage';
@@ -16,13 +16,19 @@ import CareersJobsPage from './pages/careers/CareersJobsPage';
 import CareersLayout from './pages/careers/CareersLayout';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import DashboardPage from './pages/DashboardPage';
+import EmployeeDetailPage from './pages/employees/EmployeeDetailPage';
+import EmployeesPage from './pages/employees/EmployeesPage';
 import ForbiddenPage from './pages/ForbiddenPage';
 import InterviewBoardPage from './pages/interviews/InterviewBoardPage';
 import LoginPage from './pages/LoginPage';
+import MyOnboardingPage from './pages/me/MyOnboardingPage';
+import MyProfilePage from './pages/me/MyProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
+import OnboardingDetailPage from './pages/onboarding/OnboardingDetailPage';
+import OnboardingPage from './pages/onboarding/OnboardingPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 
-const { HR_ADMIN: HR, HIRING_MANAGER: HM } = ROLES;
+const { HR_ADMIN: HR, HIRING_MANAGER: HM, PAYROLL_OFFICER: PAY } = ROLES;
 const RECRUITERS = [HR, HM];
 
 /** Recruitment pages (S1), all HR + HM; finer rules (owner, status) are inside the pages. */
@@ -36,6 +42,19 @@ const RECRUITMENT_ROUTES = [
   { path: '/ats/offers', element: <OffersPage /> },
   { path: '/ats/offers/:id', element: <OfferDetailPage /> },
   { path: '/interviews', element: <InterviewBoardPage /> },
+];
+
+/**
+ * People pages (S2). The employee detail is open to every role on purpose: the server scopes it
+ * and answers 404 out of scope (BR-33), so another employee's URL shows "not found", not 403.
+ */
+const PEOPLE_ROUTES = [
+  { path: '/admin/employees', element: <EmployeesPage />, roles: [HR, HM, PAY] },
+  { path: '/admin/employees/:id', element: <EmployeeDetailPage />, roles: ALL_ROLES },
+  { path: '/admin/onboarding', element: <OnboardingPage />, roles: RECRUITERS },
+  { path: '/admin/onboarding/:id', element: <OnboardingDetailPage />, roles: RECRUITERS },
+  { path: '/me/profile', element: <MyProfilePage />, roles: ALL_ROLES },
+  { path: '/me/onboarding', element: <MyOnboardingPage />, roles: ALL_ROLES },
 ];
 
 export default function App() {
@@ -78,7 +97,7 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
-        {RECRUITMENT_ROUTES.map((route) => (
+        {[...RECRUITMENT_ROUTES, ...PEOPLE_ROUTES].map((route) => (
           <Route
             key={route.path}
             path={route.path}

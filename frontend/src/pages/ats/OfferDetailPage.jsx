@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { withoutTempPassword } from '../../api/employees';
 import { KEYS, offersApi } from '../../api/recruitment';
 import { useAuth } from '../../auth/AuthProvider';
 import Alert from '../../components/ui/Alert';
@@ -11,6 +12,7 @@ import PageHeader from '../../components/ui/PageHeader';
 import QueryState from '../../components/ui/QueryState';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { useToast } from '../../components/ui/Toast';
+import TempPasswordModal from '../../features/employees/TempPasswordModal';
 import { errorMessage } from '../../features/recruitment/messages';
 import OfferFormModal from '../../features/recruitment/OfferFormModal';
 import { useApiAction } from '../../hooks/useApiAction';
@@ -55,7 +57,7 @@ const ACTIONS = {
     title: 'Record that the candidate accepted?',
     description: 'The candidate is marked as hired; the job closes when its headcount is filled. This cannot be undone.',
     variant: 'primary',
-    success: 'Offer accepted — the candidate is hired.',
+    success: 'Offer accepted — the candidate is hired and onboarding has started.',
   },
 };
 
@@ -69,7 +71,22 @@ export default function OfferDetailPage() {
   const [editing, setEditing] = useState(false);
   const [problem, setProblem] = useState(null); // last offer_expired / offer_not_allowed, shown on the page
 
-  const action = useApiAction((name) => offersApi.action(id, name), {
+  const handoff = useRef(null);
+
+  // Accept: the temp password goes straight to the handoff modal and is stripped from the
+  // mutation result, so it is never cached (BR-36). A repeat accept returns password = null.
+  function runAction(name) {
+    const request = offersApi.action(id, name);
+    if (name !== 'accept') return request;
+    return withoutTempPassword(request, (result, password) => {
+      setConfirm(null); // close the confirm dialog so the handoff dialog is the only one open
+      if (result.employee) {
+        handoff.current?.show({ name: result.candidate_name, employee: result.employee, password });
+      }
+    });
+  }
+
+  const action = useApiAction(runAction, {
     success: (_, name) => ACTIONS[name].success,
     onSuccess: () => {
       setConfirm(null);
@@ -180,6 +197,7 @@ export default function OfferDetailPage() {
               onConfirm={() => action.mutate(confirm)}
               onCancel={() => setConfirm(null)}
             />
+            <TempPasswordModal ref={handoff} />
             {editing && (
               <OfferFormModal open onClose={() => setEditing(false)} jobId={offer.job} offer={offer} />
             )}

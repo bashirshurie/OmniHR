@@ -5,6 +5,7 @@ const { HR_ADMIN: HR, HIRING_MANAGER: HM, PAYROLL_OFFICER: PAY } = ROLES;
 /**
  * Sidebar menu and route guards come from this one list (SPEC §7 RBAC, D-12).
  * `slice` = the slice that builds the real page; until then the route shows a placeholder.
+ * `labels` = a per-role menu label (e.g. HM sees Employees as "My team").
  */
 export const NAV_GROUPS = [
   {
@@ -30,8 +31,8 @@ export const NAV_GROUPS = [
   {
     label: 'Self-service',
     items: [
-      { label: 'My profile', to: '/me/profile', roles: ALL_ROLES, slice: 'S2' },
-      { label: 'Onboarding', to: '/me/onboarding', roles: ALL_ROLES, slice: 'S2' },
+      { label: 'My profile', to: '/me/profile', roles: ALL_ROLES },
+      { label: 'Onboarding', to: '/me/onboarding', roles: ALL_ROLES },
       { label: 'Leave', to: '/me/leave', roles: ALL_ROLES, slice: 'S3' },
       { label: 'Attendance', to: '/me/attendance', roles: ALL_ROLES, slice: 'S3' },
       { label: 'Payslips', to: '/me/payslips', roles: ALL_ROLES, slice: 'S4' },
@@ -40,8 +41,8 @@ export const NAV_GROUPS = [
   {
     label: 'HR admin',
     items: [
-      { label: 'Employees', to: '/admin/employees', roles: [HR, HM, PAY], slice: 'S2' },
-      { label: 'Onboarding', to: '/admin/onboarding', roles: [HR, HM], slice: 'S2' },
+      { label: 'Employees', to: '/admin/employees', roles: [HR, HM, PAY], labels: { [HM]: 'My team' } },
+      { label: 'Onboarding', to: '/admin/onboarding', roles: [HR, HM] },
       { label: 'Approvals', to: '/admin/approvals', roles: [HR, HM], slice: 'S3' },
       { label: 'Reviews', to: '/admin/reviews', roles: [HR, HM], slice: 'S5' },
       { label: 'Offboarding', to: '/admin/offboarding', roles: [HR, HM, PAY], slice: 'S5' },
@@ -62,7 +63,9 @@ export const NAV_GROUPS = [
 export function menuForRole(role) {
   return NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) => item.roles.includes(role)),
+    items: group.items
+      .filter((item) => item.roles.includes(role))
+      .map((item) => ({ ...item, label: item.labels?.[role] ?? item.label })),
   })).filter((group) => group.items.length > 0);
 }
 

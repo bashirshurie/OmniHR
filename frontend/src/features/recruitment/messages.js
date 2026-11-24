@@ -16,8 +16,8 @@ const FRIENDLY = {
   forbidden: 'You do not have permission to do this.',
 };
 
-// interview_not_started (D-26): the server message names the start time.
-const SERVER_FIRST = new Set(['offer_not_allowed', 'offer_expired', 'invalid_file', 'interview_not_started']);
+// interview_not_started (D-26): the server message names the start time; email_in_use names the email.
+const SERVER_FIRST = new Set(['email_in_use', 'offer_not_allowed', 'offer_expired', 'invalid_file', 'interview_not_started']);
 
 export function throttleMessage(error) {
   const seconds = error?.retryAfter;
