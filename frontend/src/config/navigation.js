@@ -4,7 +4,6 @@ const { HR_ADMIN: HR, HIRING_MANAGER: HM, PAYROLL_OFFICER: PAY } = ROLES;
 
 /**
  * Sidebar menu and route guards come from this one list (SPEC §7 RBAC, D-12).
- * `slice` = the slice that builds the real page; until then the route shows a placeholder.
  * `labels` = a per-role menu label (e.g. HM sees Employees as "My team").
  */
 export const NAV_GROUPS = [
@@ -36,6 +35,7 @@ export const NAV_GROUPS = [
       { label: 'Leave', to: '/me/leave', roles: ALL_ROLES },
       { label: 'Attendance', to: '/me/attendance', roles: ALL_ROLES },
       { label: 'Payslips', to: '/me/payslips', roles: ALL_ROLES },
+      { label: 'My reviews', to: '/me/reviews', roles: ALL_ROLES },
     ],
   },
   {
@@ -45,9 +45,9 @@ export const NAV_GROUPS = [
       { label: 'Onboarding', to: '/admin/onboarding', roles: [HR, HM] },
       { label: 'Approvals', to: '/admin/approvals', roles: [HR, HM] },
       { label: 'Timesheets', to: '/admin/timesheets', roles: [HR, HM, PAY], labels: { [HM]: 'Team timesheets' } },
-      { label: 'Reviews', to: '/admin/reviews', roles: [HR, HM], slice: 'S5' },
-      { label: 'Offboarding', to: '/admin/offboarding', roles: [HR, HM, PAY], slice: 'S5' },
-      { label: 'Audit log', to: '/admin/audit', roles: [HR], slice: 'S5' },
+      { label: 'Reviews', to: '/admin/reviews', roles: [HR, HM] },
+      { label: 'Offboarding', to: '/admin/offboarding', roles: [HR, HM, PAY] },
+      { label: 'Audit log', to: '/admin/audit', roles: [HR] },
     ],
   },
   {
@@ -63,7 +63,7 @@ export const NAV_GROUPS = [
   },
   {
     label: 'Reports',
-    items: [{ label: 'Reports', to: '/reports', roles: [HR, HM, PAY], slice: 'S5' }],
+    items: [{ label: 'Reports', to: '/reports', roles: [HR, HM, PAY] }],
   },
 ];
 
@@ -76,10 +76,3 @@ export function menuForRole(role) {
       .map((item) => ({ ...item, label: item.labels?.[role] ?? item.label })),
   })).filter((group) => group.items.length > 0);
 }
-
-/** In-app module routes (everything except the dashboard and the public Careers link). */
-export const MODULE_ROUTES = NAV_GROUPS.flatMap((group) =>
-  group.items
-    .filter((item) => !item.external && item.to !== '/')
-    .map((item) => ({ ...item, group: group.label })),
-);

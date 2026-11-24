@@ -2,7 +2,9 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { employeesApi, onboardingApi } from '../api/employees';
 import { balancesApi, leaveRequestsApi, leaveTypesApi, timesheetsApi } from '../api/leave';
+import { offboardingsApi } from '../api/offboarding';
 import { payslipsApi, periodsApi } from '../api/payroll';
+import { reviewsApi } from '../api/performance';
 import { applicationsApi, interviewsApi, jobsApi, KEYS } from '../api/recruitment';
 import { useAuth } from '../auth/AuthProvider';
 import { roleLabel } from '../config/roles';
@@ -69,8 +71,7 @@ const periodLink = (period) => (period ? `/payroll/${period.id}` : '/payroll');
 /*
  * Per-role tiles. An item with `fetch` is live (keyed under KEYS.dashboard so any action
  * refreshes it); it shows `value(data)` or, by default, the list `count`. Tiles with the same
- * `queryId` share one request; `to` may be a function of the data. An item with `slice` is a
- * placeholder until then.
+ * `queryId` share one request; `to` may be a function of the data.
  */
 const ROLE_STATS = (user) => ({
   HR_ADMIN: [
@@ -104,6 +105,20 @@ const ROLE_STATS = (user) => ({
       hint: (page) => (page?.count ? 'Submitted by Payroll, waiting for you' : 'Nothing to approve'),
       fetch: () => periodsApi.list({ status: 'in_review', page_size: 1 }),
     },
+    {
+      id: 'offboarding-in-progress',
+      label: 'Offboarding in progress',
+      tone: 'warning',
+      to: '/admin/offboarding',
+      fetch: () => offboardingsApi.list({ status: 'initiated', page_size: 1 }),
+    },
+    {
+      id: 'reviews-awaiting',
+      label: 'Reviews awaiting acknowledgement',
+      to: '/admin/reviews',
+      hint: () => 'Submitted, not yet acknowledged',
+      fetch: () => reviewsApi.list({ status: 'submitted', mine: false, page_size: 1 }),
+    },
   ],
   HIRING_MANAGER: [
     {
@@ -120,6 +135,20 @@ const ROLE_STATS = (user) => ({
       to: '/admin/approvals',
       hint: () => 'Pending your decision',
       fetch: () => leaveRequestsApi.list({ status: 'pending', exclude_self: true, page_size: 1 }),
+    },
+    {
+      id: 'team-review-drafts',
+      label: 'Review drafts to finish',
+      to: '/admin/reviews',
+      hint: () => 'Drafts are not visible to the employee',
+      fetch: () => reviewsApi.list({ status: 'draft', mine: false, page_size: 1 }),
+    },
+    {
+      id: 'team-offboarding',
+      label: 'Team offboarding',
+      tone: 'warning',
+      to: '/admin/offboarding',
+      fetch: () => offboardingsApi.list({ status: 'initiated', page_size: 1 }),
     },
   ],
   EMPLOYEE: [
@@ -159,6 +188,14 @@ const ROLE_STATS = (user) => ({
           : payslipsApi.list({ employee: user.employee_id, page_size: 1 }).then((page) => page.results[0] ?? null),
       value: (slip) => (slip ? formatMoney(slip.net) : '—'),
       hint: (slip) => (slip ? `Net pay · ${formatMonth(slip.period_month)} · View` : 'No payslip yet'),
+    },
+    {
+      id: 'reviews-to-acknowledge',
+      label: 'Reviews to acknowledge',
+      tone: 'warning',
+      to: '/me/reviews',
+      fetch: () => reviewsApi.list({ mine: true, status: 'submitted', page_size: 1 }),
+      hint: (page) => (page?.count ? 'Read and acknowledge your review' : 'Nothing to acknowledge'),
     },
   ],
   PAYROLL_OFFICER: [
@@ -205,7 +242,7 @@ const ROLE_STATS = (user) => ({
 const DESCRIPTIONS = {
   HR_ADMIN: 'Recruitment, people and approvals across the organisation.',
   HIRING_MANAGER: 'Your jobs, candidates, interviews and team.',
-  EMPLOYEE: 'Your leave, attendance, onboarding and payslips.',
+  EMPLOYEE: 'Your leave, attendance, onboarding, payslips and reviews.',
   PAYROLL_OFFICER: 'Payroll periods, inputs and approvals.',
 };
 
@@ -332,13 +369,9 @@ export default function DashboardPage() {
 
       <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {recruiting && RECRUITMENT_STATS(role === 'HIRING_MANAGER').map((stat) => <LiveStat key={stat.id} stat={stat} />)}
-        {stats[role].map((stat) =>
-          stat.fetch ? (
-            <LiveStat key={stat.id} stat={stat} />
-          ) : (
-            <StatCard key={stat.label} label={stat.label} value="—" tone={stat.tone} hint={`Available in ${stat.slice}`} />
-          ),
-        )}
+        {stats[role].map((stat) => (
+          <LiveStat key={stat.id} stat={stat} />
+        ))}
       </section>
     </>
   );

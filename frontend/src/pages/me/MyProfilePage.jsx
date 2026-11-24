@@ -4,6 +4,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import PageHeader from '../../components/ui/PageHeader';
 import QueryState from '../../components/ui/QueryState';
 import EditEmployeeModal from '../../features/employees/EditEmployeeModal';
+import { EmployeeLatestReview, EmployeeOffboardingBanner } from '../../features/employees/EmployeeLifecycle';
 import EmployeeProfileCard from '../../features/employees/EmployeeProfileCard';
 import { useMyEmployee } from '../../features/employees/lookups';
 
@@ -41,7 +42,11 @@ export default function MyProfilePage() {
         {(employee) =>
           employee ? (
             <>
-              <EmployeeProfileCard employee={employee} title={employee.full_name} />
+              <EmployeeOffboardingBanner employeeId={employee.id} />
+              <div className="space-y-6">
+                <EmployeeProfileCard employee={employee} title={employee.full_name} />
+                <EmployeeLatestReview employeeId={employee.id} />
+              </div>
               {editing && <EditEmployeeModal employee={employee} mode="self" onClose={() => setEditing(false)} />}
             </>
           ) : (

@@ -1,43 +1,66 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { RequireAuth, RequireRole } from './auth/guards';
 import AppLayout from './components/layout/AppLayout';
-import { MODULE_ROUTES } from './config/navigation';
+import { PageSkeleton } from './components/ui/QueryState';
 import { ALL_ROLES, ROLES } from './config/roles';
-import ApprovalsPage from './pages/admin/ApprovalsPage';
-import TimesheetsPage from './pages/admin/TimesheetsPage';
-import ApplicationDetailPage from './pages/ats/ApplicationDetailPage';
-import OfferDetailPage from './pages/ats/OfferDetailPage';
-import OfferLetterPage from './pages/ats/OfferLetterPage';
-import OffersPage from './pages/ats/OffersPage';
-import PipelinePage from './pages/ats/PipelinePage';
-import RequisitionDetailPage from './pages/ats/RequisitionDetailPage';
-import RequisitionFormPage from './pages/ats/RequisitionFormPage';
-import RequisitionsPage from './pages/ats/RequisitionsPage';
-import CareersJobPage from './pages/careers/CareersJobPage';
-import CareersJobsPage from './pages/careers/CareersJobsPage';
-import CareersLayout from './pages/careers/CareersLayout';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import DashboardPage from './pages/DashboardPage';
-import EmployeeDetailPage from './pages/employees/EmployeeDetailPage';
-import EmployeesPage from './pages/employees/EmployeesPage';
 import ForbiddenPage from './pages/ForbiddenPage';
-import InterviewBoardPage from './pages/interviews/InterviewBoardPage';
 import LoginPage from './pages/LoginPage';
-import MyAttendancePage from './pages/me/MyAttendancePage';
-import MyLeavePage from './pages/me/MyLeavePage';
-import MyOnboardingPage from './pages/me/MyOnboardingPage';
-import MyPayslipsPage from './pages/me/MyPayslipsPage';
-import PayslipPage from './pages/me/PayslipPage';
-import MyProfilePage from './pages/me/MyProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
-import OnboardingDetailPage from './pages/onboarding/OnboardingDetailPage';
-import OnboardingPage from './pages/onboarding/OnboardingPage';
-import PayrollPeriodDetailPage from './pages/payroll/PayrollPeriodDetailPage';
-import PayrollPeriodsPage from './pages/payroll/PayrollPeriodsPage';
-import PayrollReportPage from './pages/payroll/PayrollReportPage';
-import PlaceholderPage from './pages/PlaceholderPage';
-import HolidaysPage from './pages/settings/HolidaysPage';
-import LeaveTypesPage from './pages/settings/LeaveTypesPage';
+import SplashScreen from './pages/SplashScreen';
+
+/*
+ * Route-level code splitting (S5-b): the shell (login, layout, dashboard, error pages) is in the
+ * main bundle; every module page is its own chunk, loaded on first visit. Recharts is imported
+ * only by the Reports page, so it never loads anywhere else. Inside the layout the fallback is
+ * the standard page skeleton (the sidebar stays); outside it (print views, careers) the splash.
+ */
+// Recruitment (S1)
+const RequisitionsPage = lazy(() => import('./pages/ats/RequisitionsPage'));
+const RequisitionFormPage = lazy(() => import('./pages/ats/RequisitionFormPage'));
+const RequisitionDetailPage = lazy(() => import('./pages/ats/RequisitionDetailPage'));
+const PipelinePage = lazy(() => import('./pages/ats/PipelinePage'));
+const ApplicationDetailPage = lazy(() => import('./pages/ats/ApplicationDetailPage'));
+const OffersPage = lazy(() => import('./pages/ats/OffersPage'));
+const OfferDetailPage = lazy(() => import('./pages/ats/OfferDetailPage'));
+const InterviewBoardPage = lazy(() => import('./pages/interviews/InterviewBoardPage'));
+// Careers site (public)
+const CareersLayout = lazy(() => import('./pages/careers/CareersLayout'));
+const CareersJobsPage = lazy(() => import('./pages/careers/CareersJobsPage'));
+const CareersJobPage = lazy(() => import('./pages/careers/CareersJobPage'));
+// People (S2)
+const EmployeesPage = lazy(() => import('./pages/employees/EmployeesPage'));
+const EmployeeDetailPage = lazy(() => import('./pages/employees/EmployeeDetailPage'));
+const OnboardingPage = lazy(() => import('./pages/onboarding/OnboardingPage'));
+const OnboardingDetailPage = lazy(() => import('./pages/onboarding/OnboardingDetailPage'));
+const MyProfilePage = lazy(() => import('./pages/me/MyProfilePage'));
+const MyOnboardingPage = lazy(() => import('./pages/me/MyOnboardingPage'));
+// Leave & attendance (S3)
+const MyLeavePage = lazy(() => import('./pages/me/MyLeavePage'));
+const MyAttendancePage = lazy(() => import('./pages/me/MyAttendancePage'));
+const ApprovalsPage = lazy(() => import('./pages/admin/ApprovalsPage'));
+const TimesheetsPage = lazy(() => import('./pages/admin/TimesheetsPage'));
+const LeaveTypesPage = lazy(() => import('./pages/settings/LeaveTypesPage'));
+const HolidaysPage = lazy(() => import('./pages/settings/HolidaysPage'));
+// Payroll (S4)
+const PayrollPeriodsPage = lazy(() => import('./pages/payroll/PayrollPeriodsPage'));
+const PayrollPeriodDetailPage = lazy(() => import('./pages/payroll/PayrollPeriodDetailPage'));
+const MyPayslipsPage = lazy(() => import('./pages/me/MyPayslipsPage'));
+// Reviews, offboarding, reports, audit (S5)
+const ReviewsPage = lazy(() => import('./pages/reviews/ReviewsPage'));
+const ReviewFormPage = lazy(() => import('./pages/reviews/ReviewFormPage'));
+const ReviewDetailPage = lazy(() => import('./pages/reviews/ReviewDetailPage'));
+const MyReviewsPage = lazy(() => import('./pages/me/MyReviewsPage'));
+const OffboardingPage = lazy(() => import('./pages/offboarding/OffboardingPage'));
+const OffboardingDetailPage = lazy(() => import('./pages/offboarding/OffboardingDetailPage'));
+const AuditLogPage = lazy(() => import('./pages/admin/AuditLogPage'));
+const ReportsPage = lazy(() => import('./pages/reports/ReportsPage'));
+// Print views (outside the layout)
+const OfferLetterPage = lazy(() => import('./pages/ats/OfferLetterPage'));
+const PayslipPage = lazy(() => import('./pages/me/PayslipPage'));
+const PayrollReportPage = lazy(() => import('./pages/payroll/PayrollReportPage'));
 
 const { HR_ADMIN: HR, HIRING_MANAGER: HM, PAYROLL_OFFICER: PAY } = ROLES;
 const RECRUITERS = [HR, HM];
@@ -88,13 +111,45 @@ const PAYROLL_ROUTES = [
   { path: '/me/payslips', element: <MyPayslipsPage />, roles: ALL_ROLES },
 ];
 
+/**
+ * S5 pages. Reviews: write HR + HM; the detail is every role's (server scope, drafts of yourself
+ * 404, D-49). Offboarding: HR + HM + Payroll (read) (D-48). Audit: HR. Reports: no Employee (D-47).
+ */
+const S5_ROUTES = [
+  { path: '/admin/reviews', element: <ReviewsPage />, roles: RECRUITERS },
+  { path: '/admin/reviews/new', element: <ReviewFormPage />, roles: RECRUITERS },
+  { path: '/admin/reviews/:id/edit', element: <ReviewFormPage />, roles: RECRUITERS },
+  { path: '/reviews/:id', element: <ReviewDetailPage />, roles: ALL_ROLES },
+  { path: '/me/reviews', element: <MyReviewsPage />, roles: ALL_ROLES },
+  { path: '/admin/offboarding', element: <OffboardingPage />, roles: [HR, HM, PAY] },
+  { path: '/admin/offboarding/:id', element: <OffboardingDetailPage />, roles: [HR, HM, PAY] },
+  { path: '/admin/audit', element: <AuditLogPage />, roles: [HR] },
+  { path: '/reports', element: <ReportsPage />, roles: [HR, HM, PAY] },
+];
+
+/** A signed-in page outside the layout (print views), lazily loaded behind the splash screen. */
+function Standalone({ roles, children }) {
+  return (
+    <RequireAuth>
+      <Suspense fallback={<SplashScreen />}>{roles ? <RequireRole roles={roles}>{children}</RequireRole> : children}</Suspense>
+    </RequireAuth>
+  );
+}
+
 export default function App() {
   return (
     <Routes>
       {/* Public */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/careers" element={<Navigate to="/careers/omniteckno" replace />} />
-      <Route path="/careers/:slug" element={<CareersLayout />}>
+      <Route
+        path="/careers/:slug"
+        element={
+          <Suspense fallback={<SplashScreen />}>
+            <CareersLayout />
+          </Suspense>
+        }
+      >
         <Route index element={<CareersJobsPage />} />
         <Route path="jobs/:jobId" element={<CareersJobPage />} />
       </Route>
@@ -111,11 +166,9 @@ export default function App() {
       <Route
         path="/offers/:id/letter"
         element={
-          <RequireAuth>
-            <RequireRole roles={RECRUITERS}>
-              <OfferLetterPage />
-            </RequireRole>
-          </RequireAuth>
+          <Standalone roles={RECRUITERS}>
+            <OfferLetterPage />
+          </Standalone>
         }
       />
 
@@ -123,9 +176,9 @@ export default function App() {
       <Route
         path="/payslips/:id"
         element={
-          <RequireAuth>
+          <Standalone>
             <PayslipPage />
-          </RequireAuth>
+          </Standalone>
         }
       />
 
@@ -133,11 +186,9 @@ export default function App() {
       <Route
         path="/payroll/:id/report"
         element={
-          <RequireAuth>
-            <RequireRole roles={[PAY, HR]}>
-              <PayrollReportPage />
-            </RequireRole>
-          </RequireAuth>
+          <Standalone roles={[PAY, HR]}>
+            <PayrollReportPage />
+          </Standalone>
         }
       />
 
@@ -150,20 +201,13 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
-        {[...RECRUITMENT_ROUTES, ...PEOPLE_ROUTES, ...LEAVE_ROUTES, ...PAYROLL_ROUTES].map((route) => (
+        {[...RECRUITMENT_ROUTES, ...PEOPLE_ROUTES, ...LEAVE_ROUTES, ...PAYROLL_ROUTES, ...S5_ROUTES].map((route) => (
           <Route
             key={route.path}
             path={route.path}
-            element={<RequireRole roles={route.roles ?? RECRUITERS}>{route.element}</RequireRole>}
-          />
-        ))}
-        {MODULE_ROUTES.filter((item) => item.slice).map((item) => (
-          <Route
-            key={item.to}
-            path={item.to}
             element={
-              <RequireRole roles={item.roles}>
-                <PlaceholderPage item={item} />
+              <RequireRole roles={route.roles ?? RECRUITERS}>
+                <Suspense fallback={<PageSkeleton />}>{route.element}</Suspense>
               </RequireRole>
             }
           />

@@ -1,6 +1,6 @@
 /**
  * Clear wording for the error codes (SPEC §4 failure column: recruitment F01–F05, leave/attendance F08–F09,
- * payroll F10).
+ * payroll F10, reviews / offboarding F11–F12).
  * Codes whose server message carries the specifics (salary range, expiry time, file problem)
  * keep the server message.
  */
@@ -33,6 +33,8 @@ const LEAD_IN = {
   in_use: 'Still in use.',
   period_exists: 'This month already has a payroll period.',
   negative_net: 'Net pay cannot go below zero.',
+  // Offboarding (S5, D-50)
+  checklist_incomplete: 'Finish the offboarding checklist first.',
 };
 
 // interview_not_started (D-26): the server message names the start time; email_in_use names the email.
