@@ -16,6 +16,7 @@ from apps.audit.services import log_action
 from apps.core.exceptions import BusinessRuleError
 from apps.core.transitions import transition
 from apps.employees.models import Employee, EmployeeStatus
+from apps.offboarding.selectors import employment_end_date, employment_window
 from apps.recruitment.services import business_today
 
 from .calculations import count_working_days, company_holidays, prorated_entitlement, working_days
@@ -32,6 +33,8 @@ from .models import (
 )
 
 ELIGIBLE_EMPLOYEE_STATUSES = (EmployeeStatus.ONBOARDING, EmployeeStatus.ACTIVE)
+# D-53: an employee in their notice period (offboarding) keeps working until their last_day.
+WORKING_EMPLOYEE_STATUSES = (*ELIGIBLE_EMPLOYEE_STATUSES, EmployeeStatus.OFFBOARDING)
 ZERO = Decimal("0.0")
 
 
@@ -49,13 +52,28 @@ def _forbidden(message: str) -> BusinessRuleError:
     return BusinessRuleError("forbidden", message, status=403)
 
 
-def ensure_eligible(employee: Employee) -> None:
-    """Only onboarding/active employees request leave or clock in (S3 prompt)."""
-    if employee.status not in ELIGIBLE_EMPLOYEE_STATUSES:
+def ensure_eligible(employee: Employee, on: date | None = None) -> None:
+    """Onboarding, active and offboarding employees request leave or clock in (BR-18, BR-23, D-53).
+    `on` (a business date, e.g. today's clock-in): an offboarding employee is not eligible after
+    their last_day."""
+    if employee.status not in WORKING_EMPLOYEE_STATUSES:
         raise BusinessRuleError(
             "employee_not_eligible",
-            f"Employee is {employee.status}; only onboarding or active employees can do this.",
+            f"Employee is {employee.status}; only onboarding, active or offboarding employees can do this.",
         )
+    if employee.status == EmployeeStatus.OFFBOARDING and on is not None:
+        last_day = employment_end_date(employee)
+        if last_day is not None and on > last_day:
+            raise BusinessRuleError("employee_not_eligible", f"Employment ended on {last_day}.")
+
+
+def validate_within_employment(employee: Employee, end_date: date) -> None:
+    """D-53: an offboarding employee's leave must end on or before their last_day (400 on end_date)."""
+    if employee.status != EmployeeStatus.OFFBOARDING:
+        return
+    last_day = employment_end_date(employee)
+    if last_day is not None and end_date > last_day:
+        raise _field_error("end_date", f"Leave must end on or before your last day ({last_day}).")
 
 
 # --- balances & ledger (BR-22, D-33) ---------------------------------------------------------------
@@ -167,6 +185,7 @@ def preview(employee: Employee, leave_type: LeaveType, start_date: date, end_dat
     """What a submit would count (BR-17) and whether the balance covers it (BR-19). No writes.
     Same range rules as create (BR-18, D-34); the past-date rule is left to submit."""
     validate_range(start_date, end_date)
+    validate_within_employment(employee, end_date)
     days = working_days(employee.company_id, start_date, end_date)
     if not leave_type.requires_balance:
         return Preview(days, None, True)
@@ -226,6 +245,7 @@ def create_request(
     with transaction.atomic():
         employee = Employee.objects.select_for_update().get(pk=employee.pk)
         ensure_eligible(employee)
+        validate_within_employment(employee, end_date)
         days = Decimal(working_days(employee.company_id, start_date, end_date))
         if days < 1:
             raise _field_error("end_date", "The selected dates contain no working days.")
@@ -399,6 +419,66 @@ def cancel(request: LeaveRequest, actor, ip=None) -> LeaveRequest:
         return transition(request, LeaveStatus.CANCELLED, actor, LEAVE_TRANSITIONS, ip=ip)
 
 
+def _restore_used(request: LeaveRequest, days, actor, note) -> None:
+    if not request.leave_type.requires_balance or days <= 0:
+        return
+    balance = _locked_balance(request.employee_id, request.leave_type_id, request.start_date.year)
+    if balance is not None:
+        balance.used = max(ZERO, balance.used - days)
+        balance.save(update_fields=["used", "updated_at"])
+        _ledger(balance, LedgerKind.RESTORE, days, actor=actor, request=request, note=note)
+
+
+def settle_leave_on_exit(employee: Employee, last_day: date, actor, ip=None) -> dict:
+    """Offboarding completion (BR-32, D-51), inside the caller's transaction. System action: BR-21's
+    "before start" rule does not apply.
+    - pending → cancelled, reservation released;
+    - approved starting after last_day → cancelled, used days restored (ledger `restore`);
+    - approved straddling last_day → truncated to end on last_day, days recomputed, the difference
+      restored; a truncation left with 0 working days is cancelled instead."""
+    note = f"Employment ended {last_day}"
+    counts = {"cancelled": 0, "truncated": 0}
+    requests = (
+        LeaveRequest.objects.select_for_update(of=("self",))
+        .select_related("leave_type")
+        .filter(employee=employee, status__in=ACTIVE_LEAVE_STATUSES)
+        .order_by("start_date", "id")
+    )
+    for request in requests:
+        if request.status == LeaveStatus.PENDING:
+            _release_pending(request, actor, note)
+        elif request.end_date <= last_day:
+            continue  # taken within employment: kept as is
+        elif request.start_date <= last_day:
+            new_days = Decimal(working_days(request.company_id, request.start_date, last_day))
+            if new_days > 0:
+                before = {"end_date": str(request.end_date), "days": str(request.days)}
+                _restore_used(request, request.days - new_days, actor, note)
+                request.end_date, request.days = last_day, new_days
+                request.save(update_fields=["end_date", "days", "updated_at"])
+                _audit(
+                    request,
+                    actor,
+                    "leaverequest.truncated",
+                    {
+                        "end_date": [before["end_date"], str(last_day)],
+                        "days": [before["days"], str(new_days)],
+                        "reason": "offboarding",
+                    },
+                    ip,
+                )
+                counts["truncated"] += 1
+                continue
+            _restore_used(request, request.days, actor, note)
+        else:
+            _restore_used(request, request.days, actor, note)
+        transition(
+            request, LeaveStatus.CANCELLED, actor, LEAVE_TRANSITIONS, ip=ip, extra_changes={"reason": "offboarding"}
+        )
+        counts["cancelled"] += 1
+    return counts
+
+
 # --- delete guards (D-35) ----------------------------------------------------------------------------
 
 
@@ -480,8 +560,11 @@ def month_bounds(month: date) -> tuple[date, date]:
 
 def unpaid_leave_days(employee: Employee, month: date) -> Decimal:
     """Payroll input (SPEC §6): working days inside `month` of the employee's approved leave of
-    non-paid types (holidays and weekends excluded)."""
-    first, last = month_bounds(month)
+    non-paid types (holidays and weekends excluded), counted only inside the employment window
+    [hire_date, employment_end_date] (D-52) so a final month is never double-deducted."""
+    first, last = employment_window(employee, *month_bounds(month))
+    if first > last:
+        return Decimal(0)
     holidays = company_holidays(employee.company_id, first, last)
     total = 0
     requests = LeaveRequest.objects.filter(

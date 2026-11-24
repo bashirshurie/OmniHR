@@ -128,14 +128,16 @@ def test_seed_demo_is_idempotent(capsys):
     call_command("seed_demo")
     call_command("seed_demo")
 
-    assert User.objects.count() == 12  # S2: + 5 Omni employees + 1 Horizon employee
+    # S2: + 5 Omni employees + 1 Horizon employee; S5: + 1 former employee (inactive, offboarded).
+    assert User.objects.count() == 13
+    assert User.objects.filter(is_active=False).values_list("email", flat=True).get() == "samuel.former@omnihr.demo"
     assert Company.objects.count() == 2
     omni = Company.objects.get(slug="omniteckno")
     horizon = Company.objects.get(slug="horizon")
     assert (omni.name, horizon.name) == ("OmniTeckno", "Horizon Logistics")
     assert sorted(omni.users.values_list("role", flat=True)) == sorted(
         # manager + manager2 (ownership isolation demo); S2 adds 5 employees
-        [*Role.values, Role.HIRING_MANAGER, *[Role.EMPLOYEE] * 5]
+        [*Role.values, Role.HIRING_MANAGER, *[Role.EMPLOYEE] * 6]
     )
     assert omni.users.filter(email="manager2@omnihr.demo", role=Role.HIRING_MANAGER).exists()
     assert sorted(horizon.users.values_list("email", "role")) == [
@@ -145,7 +147,7 @@ def test_seed_demo_is_idempotent(capsys):
     out = capsys.readouterr().out
     assert "Demo@12345" in out and "hr@omnihr.demo" in out and "hr@horizon.demo" in out
 
-    for user in User.objects.all():
+    for user in User.objects.filter(is_active=True):  # the demo logins
         assert user.check_password("Demo@12345")
         assert user.must_change_password is False
     res = APIClient().post(
@@ -191,7 +193,7 @@ def test_seed_demo_reset_passwords_flag(capsys):
     call_command("seed_demo", "--reset-passwords")
     states = _seed_states(capsys.readouterr().out)
     assert len(states) == 12 and set(states.values()) == {"password reset"}
-    for user in User.objects.all():
+    for user in User.objects.filter(is_active=True):  # the offboarded former employee cannot log in
         assert user.check_password("Demo@12345")
 
 

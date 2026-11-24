@@ -11,10 +11,12 @@ from django.db import transaction
 
 from apps.accounts.models import Role, User
 from apps.organization.models import Company
-from apps.employees.models import Employee
+from apps.employees.models import Employee, EmployeeStatus
 from apps.attendance.seed import seed_attendance
 from apps.employees.seed import seed_employees
 from apps.leave.seed import seed_leave, seed_leave_settings
+from apps.offboarding.seed import seed_offboarding
+from apps.performance.seed import seed_reviews
 from apps.payroll.seed import seed_payroll
 from apps.recruitment.seed import seed_recruitment
 
@@ -64,6 +66,10 @@ class Command(BaseCommand):
 
         rows = []
         users = {}
+        # A user whose employee was offboarded stays inactive (BR-32): a re-seed never revives them.
+        terminated = set(
+            Employee.objects.filter(status=EmployeeStatus.TERMINATED).values_list("user__email", flat=True)
+        )
         for slug, email, full_name, role in DEMO_USERS:
             user, created = User.objects.update_or_create(
                 email=email,
@@ -71,7 +77,7 @@ class Command(BaseCommand):
                     "company": companies[slug],
                     "full_name": full_name,
                     "role": role,
-                    "is_active": True,
+                    "is_active": email not in terminated,
                     "must_change_password": False,
                 },
             )
@@ -148,6 +154,17 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Payroll (fictional, simulated):"))
         for label, (period_status, created) in payroll_summary.items():
             self.stdout.write(f"{label:<20} status={period_status:<10} {'created' if created else 'exists'}")
+
+        # After payroll: the former employee (left 30 Sep) must not be in October / November.
+        reviews_created = seed_reviews(companies["omniteckno"])
+        offboarding_summary = seed_offboarding(companies["omniteckno"], users["hr@omnihr.demo"])
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Reviews & offboarding (fictional):"))
+        self.stdout.write(
+            f"{'OmniTeckno':<18} new 2026-H2 reviews={reviews_created} "
+            f"new in-progress offboarding={offboarding_summary['in_progress']} "
+            f"new completed offboarding={offboarding_summary['completed']}"
+        )
 
         employees = {
             e.user_id: e for e in Employee.objects.filter(user__in=users.values())

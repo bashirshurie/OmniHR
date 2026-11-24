@@ -633,11 +633,14 @@ def test_seed_gives_every_demo_user_an_employee_and_is_idempotent():
     assert (Employee.objects.count(), OnboardingTask.objects.count(), AuditLog.objects.count()) == counts
 
     assert not User.objects.filter(employee__isnull=True, is_superuser=False).exists()
-    assert Employee.objects.filter(company__slug="omniteckno").count() == 10
+    assert Employee.objects.filter(company__slug="omniteckno").count() == 11  # S5: + former employee
     assert Employee.objects.filter(company__slug="horizon").count() == 2
     onboarding = Employee.objects.get(status=EmployeeStatus.ONBOARDING)
     assert onboarding.onboarding_tasks.filter(completed_at__isnull=False).count() == 2
-    assert Employee.objects.filter(status=EmployeeStatus.ACTIVE).count() == 11
+    assert Employee.objects.filter(status=EmployeeStatus.ACTIVE).count() == 10
+    # S5 seed: Peter is being offboarded; the former employee left on 30 Sep 2026.
+    assert Employee.objects.get(status=EmployeeStatus.OFFBOARDING).user.email == "peter@omnihr.demo"
+    assert Employee.objects.get(status=EmployeeStatus.TERMINATED).user.email == "samuel.former@omnihr.demo"
     faith = Employee.objects.get(user__email="employee@omnihr.demo")
     assert faith.manager.user.email == "manager@omnihr.demo"
     assert Employee.objects.get(user__email="manager@omnihr.demo").manager.user.email == "hr@omnihr.demo"

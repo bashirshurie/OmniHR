@@ -14,6 +14,7 @@ from apps.employees.models import Employee
 from apps.leave.calculations import WEEKDAY_CODES, iter_days, work_weekdays
 from apps.leave.models import LeaveRequest, LeaveStatus, PublicHoliday
 from apps.leave.services import approved_leave_on, ensure_eligible, month_bounds
+from apps.offboarding.selectors import employment_window
 from apps.recruitment.services import business_today
 
 from .calculations import hours as calc_hours
@@ -59,12 +60,13 @@ def record_overtime(record: Attendance) -> Decimal:
 
 def clock_in(actor, ip=None) -> Attendance:
     """The caller's record for today (Africa/Nairobi). Once per day (BR-23); not on a day of
-    approved leave (BR-25); onboarding/active employees only."""
+    approved leave (BR-25); onboarding, active or offboarding employees, the latter up to their
+    last_day (D-53)."""
     employee = _employee_of(actor)
     today = business_today()
     with transaction.atomic():
         employee = Employee.objects.select_for_update().get(pk=employee.pk)
-        ensure_eligible(employee)
+        ensure_eligible(employee, on=today)
         if approved_leave_on(employee, today) is not None:
             raise BusinessRuleError("on_leave", "You are on approved leave today and cannot clock in.")
         if Attendance.objects.filter(employee=employee, date=today).exists():
@@ -81,9 +83,11 @@ def clock_in(actor, ip=None) -> Attendance:
 
 
 def clock_out(actor, ip=None) -> Attendance:
-    """Closes today's open record: hours (capped at 16) and status complete (BR-23)."""
+    """Closes today's open record: hours (capped at 16) and status complete (BR-23). Not after an
+    offboarding employee's last_day (D-53)."""
     employee = _employee_of(actor)
     today = business_today()
+    ensure_eligible(employee, on=today)
     with transaction.atomic():
         record = Attendance.objects.select_for_update().filter(employee=employee, date=today).first()
         if record is None:
@@ -122,6 +126,17 @@ def close_open_attendance(today: date | None = None) -> int:
     count = 0
     for record in Attendance.objects.filter(status=AttendanceStatus.OPEN, date__lt=today):
         transition(record, AttendanceStatus.INCOMPLETE, None, ATTENDANCE_TRANSITIONS, action="attendance.incomplete")
+        count += 1
+    return count
+
+
+def close_employee_attendance(employee: Employee, actor=None, ip=None) -> int:
+    """Offboarding completion (BR-32, D-48): every open record of the employee → incomplete."""
+    count = 0
+    for record in Attendance.objects.filter(employee=employee, status=AttendanceStatus.OPEN):
+        transition(
+            record, AttendanceStatus.INCOMPLETE, actor, ATTENDANCE_TRANSITIONS, ip=ip, action="attendance.incomplete"
+        )
         count += 1
     return count
 
@@ -189,9 +204,11 @@ def correct(record: Attendance, actor, *, clock_in: datetime, clock_out: datetim
 def timesheet(employee: Employee, month: date) -> dict:
     """One row per calendar day of `month` plus totals. Day status (D-37): a record → present /
     incomplete; otherwise holiday › weekend › on_leave (approved, working day) › absent (past
-    working day); future working days and days before the hire date → null."""
+    working day); future working days and days outside the employment window (before the hire date,
+    after the offboarding last_day, D-52) → null."""
     first, last = month_bounds(month)
     today = business_today()
+    _, employed_until = employment_window(employee, first, last)
     weekdays = work_weekdays()
     records = {r.date: r for r in Attendance.objects.filter(employee=employee, date__range=(first, last))}
     holidays = dict(
@@ -218,7 +235,7 @@ def timesheet(employee: Employee, month: date) -> dict:
             shown = effective_status(record, today)
             status = "incomplete" if shown == AttendanceStatus.INCOMPLETE else "present"
             present += status == "present"
-        elif day < employee.hire_date:
+        elif day < employee.hire_date or day > employed_until:
             status = None
         elif day in holidays:
             status = "holiday"
@@ -265,8 +282,9 @@ def timesheet(employee: Employee, month: date) -> dict:
 
 
 def overtime_hours(employee: Employee, month: date) -> Decimal:
-    """Payroll input (SPEC §6): Σ max(0, hours − 8) of the month's complete/corrected days."""
-    first, last = month_bounds(month)
+    """Payroll input (SPEC §6): Σ max(0, hours − 8) of the month's complete/corrected days inside
+    the employment window [hire_date, employment_end_date] (D-52)."""
+    first, last = employment_window(employee, *month_bounds(month))
     records = Attendance.objects.filter(
         employee=employee, date__range=(first, last), status__in=WORKED_STATUSES, hours__isnull=False
     )

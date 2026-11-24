@@ -14,11 +14,12 @@ class EmployeeStatus(models.TextChoices):
     TERMINATED = "terminated", "Terminated"
 
 
-# SPEC §5 state machine. onboarding → active is done by the system (BR-15); the rest by F12 (S5).
+# SPEC §5 state machine. onboarding → active is done by the system (BR-15); the rest by F12
+# (offboarding initiate / complete / cancel, D-48).
 EMPLOYEE_TRANSITIONS = {
-    EmployeeStatus.ONBOARDING: (EmployeeStatus.ACTIVE,),
+    EmployeeStatus.ONBOARDING: (EmployeeStatus.ACTIVE, EmployeeStatus.OFFBOARDING),
     EmployeeStatus.ACTIVE: (EmployeeStatus.OFFBOARDING,),
-    EmployeeStatus.OFFBOARDING: (EmployeeStatus.TERMINATED,),
+    EmployeeStatus.OFFBOARDING: (EmployeeStatus.TERMINATED, EmployeeStatus.ACTIVE),
 }
 
 

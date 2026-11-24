@@ -81,6 +81,15 @@ def logout(*, raw_refresh: str | None, ip: str | None) -> None:
     log_action(actor=user, action="auth.logout", entity=USER_ENTITY, entity_id=token.get("user_id"), ip=ip)
 
 
+def revoke_all_sessions(user: User) -> int:
+    """Blacklist every outstanding refresh token of `user` (offboarding, BR-32). Returns how many."""
+    count = 0
+    for outstanding in OutstandingToken.objects.filter(user=user):
+        _, created = BlacklistedToken.objects.get_or_create(token=outstanding)
+        count += created
+    return count
+
+
 @transaction.atomic
 def change_password(*, user: User, current_password: str, new_password: str, ip: str | None) -> TokenPair:
     """Change password, clear must_change_password, kill every other session (all outstanding

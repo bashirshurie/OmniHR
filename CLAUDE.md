@@ -24,7 +24,8 @@ built for the OmniTeckno full-stack assessment. Deadline: **Sat 28 Nov 2026, 16:
 ```
 backend/            Django project
   config/           settings/{base,dev,prod}.py, urls.py, wsgi.py
-  apps/             accounts, recruitment, employees, leave, attendance, payroll, performance, reports, audit, core
+  apps/             core, organization, accounts, audit, recruitment, employees, leave, attendance, payroll,
+                    performance (reviews), offboarding, reports
 frontend/           React app (Vite)
   src/styles/brand.css      OmniTeckno brand tokens (already provided — do not change colors)
   src/assets/brand/         official logo files (already provided)

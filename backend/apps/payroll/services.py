@@ -21,6 +21,7 @@ from apps.core.transitions import transition
 from apps.employees.models import Employee, EmployeeStatus
 from apps.leave.calculations import working_days
 from apps.leave.services import month_bounds, unpaid_leave_days
+from apps.offboarding import selectors as offboarding_selectors
 
 from .calculations import NegativeNetError, calculate, money
 from .models import PAYROLL_TRANSITIONS, PayrollInput, PayrollPeriod, PayrollStatus, payroll_locked
@@ -45,8 +46,8 @@ TOTAL_FIELDS = ("overtime_pay", "unpaid_deduction", "gross", "tax", "net")
 
 
 def employment_end_date(employee: Employee) -> date | None:
-    """Last day of employment. None until offboarding (S5, BR-32) records one."""
-    return None
+    """Last day of employment: the last_day of an initiated or completed offboarding (BR-32, D-52)."""
+    return offboarding_selectors.employment_end_date(employee)
 
 
 def _lock_period(period) -> PayrollPeriod:
@@ -65,15 +66,20 @@ def _require_draft(period: PayrollPeriod, what: str = "Payroll inputs"):
 
 def _payable_employees(company_id, first: date, last: date) -> list[Employee]:
     """BR-26: everyone employed during the month (hired on or before its last day, not ended
-    before its first day, not terminated)."""
+    before its first day). A terminated employee is paid only for the month(s) up to their
+    offboarding last_day (D-52, T-31); without one they are never payable."""
     employees = (
-        Employee.objects.filter(company_id=company_id, hire_date__lte=last, status__in=PAYABLE_STATUSES)
+        Employee.objects.filter(
+            company_id=company_id, hire_date__lte=last, status__in=(*PAYABLE_STATUSES, EmployeeStatus.TERMINATED)
+        )
         .select_related("user", "department")
         .order_by("employee_no", "id")
     )
     result = []
     for employee in employees:
         end = employment_end_date(employee)
+        if employee.status == EmployeeStatus.TERMINATED and end is None:
+            continue
         if end is None or end >= first:
             result.append(employee)
     return result

@@ -16,6 +16,9 @@ from apps.core.exceptions import BusinessRuleError
 from apps.employees import services as employee_services
 from apps.leave import services as leave_services
 from apps.leave.models import LeaveBalance, LeaveType
+from apps.offboarding import services as offboarding_services
+from apps.reports import services as report_services
+from apps.reports import views as report_views
 
 from .conftest import login
 from .factories import DepartmentFactory, UserFactory, default_company
@@ -37,7 +40,9 @@ TIMESHEETS = "/api/v1/timesheets/"
 def frozen_calendar(monkeypatch, settings):
     """Business today = Tue 24 Nov 2026 and WORK_WEEK = Sat–Thu (D-08), whatever .env says."""
     settings.WORK_WEEK = SAT_THU
-    for module in (leave_services, attendance_services, attendance_filters):
+    for module in (
+        leave_services, attendance_services, attendance_filters, offboarding_services, report_services, report_views
+    ):
         monkeypatch.setattr(module, "business_today", lambda: TODAY)
     return TODAY
 

@@ -59,6 +59,9 @@ INSTALLED_APPS = [
     "apps.leave",
     "apps.attendance",
     "apps.payroll",
+    "apps.performance",
+    "apps.offboarding",
+    "apps.reports",
 ]
 
 MIDDLEWARE = [

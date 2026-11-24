@@ -303,8 +303,9 @@ def test_non_hr_cannot_request_for_someone_else(org):
         assert res.data["error"]["code"] == "forbidden"
 
 
-def test_only_onboarding_or_active_employees_can_request(org):
-    Employee.objects.filter(pk=org["e1"].pk).update(status=EmployeeStatus.OFFBOARDING)
+def test_terminated_employees_cannot_request(org):
+    """Onboarding, active and offboarding (D-53, see test_offboarding) may request; terminated not."""
+    Employee.objects.filter(pk=org["e1"].pk).update(status=EmployeeStatus.TERMINATED)
     res = post_request(client_for(org["e1"]), org["annual"], date(2026, 12, 1), date(2026, 12, 1))
     assert res.status_code == 409
     assert res.data["error"]["code"] == "employee_not_eligible"
