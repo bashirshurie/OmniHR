@@ -143,14 +143,21 @@ def send_welcome_email(user: User) -> None:
 
 
 def on_employee_created(employee: Employee, actor) -> None:
-    """Extension point, called inside create_employee's transaction. S3 creates the prorated
-    leave balances here (BR-14); in S2 it only writes an audit entry."""
+    """Extension point, called inside create_employee's transaction (BR-14): S3 grants the
+    prorated leave balances of the hire year (D-33). Any exception rolls the hire back."""
+    from apps.leave.services import grant_initial_balances  # leave depends on employees, not back
+
+    balances = grant_initial_balances(employee, actor)
     log_action(
         actor=actor,
         action="employee.on_created",
         entity="Employee",
         entity_id=employee.pk,
-        changes={"hook": "noop (S2)"},
+        changes={
+            "leave_balances": [
+                {"leave_type": b.leave_type_id, "year": b.year, "entitled": str(b.entitled)} for b in balances
+            ]
+        },
         company_id=employee.company_id,
     )
 

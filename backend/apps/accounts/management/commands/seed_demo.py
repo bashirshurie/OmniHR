@@ -12,7 +12,9 @@ from django.db import transaction
 from apps.accounts.models import Role, User
 from apps.organization.models import Company
 from apps.employees.models import Employee
+from apps.attendance.seed import seed_attendance
 from apps.employees.seed import seed_employees
+from apps.leave.seed import seed_leave, seed_leave_settings
 from apps.recruitment.seed import seed_recruitment
 
 DEMO_PASSWORD = "Demo@12345"
@@ -101,6 +103,9 @@ class Command(BaseCommand):
                 f"interviews={counts['interviews']} offers={counts['offers']}"
             )
 
+        # Leave types before employees: the hire hook grants their balances (D-33).
+        settings_summary = {c.name: seed_leave_settings(c) for c in companies.values()}
+
         employee_summary = seed_employees(
             omniteckno=companies["omniteckno"],
             horizon=companies["horizon"],
@@ -110,6 +115,23 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Employees (fictional):"))
         for company, counts in employee_summary.items():
             self.stdout.write(f"{company:<18} employees={counts['employees']} (new: {counts['created']})")
+
+        leave_summary = seed_leave(
+            omniteckno=companies["omniteckno"],
+            horizon=companies["horizon"],
+            users={"hr": users["hr@omnihr.demo"]},
+        )
+        attendance_created = seed_attendance(companies["omniteckno"])
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Leave & attendance (fictional):"))
+        for company, counts in settings_summary.items():
+            self.stdout.write(
+                f"{company:<18} new leave types={counts['leave_types']} new holidays={counts['holidays']}"
+            )
+        self.stdout.write(
+            f"{'(all)':<18} backfilled balances={leave_summary['balances']} "
+            f"new leave requests={leave_summary['requests']} new attendance records={attendance_created}"
+        )
 
         employees = {
             e.user_id: e for e in Employee.objects.filter(user__in=users.values())

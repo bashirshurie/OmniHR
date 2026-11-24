@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     "apps.audit",
     "apps.recruitment",
     "apps.employees",
+    "apps.leave",
+    "apps.attendance",
 ]
 
 MIDDLEWARE = [
@@ -123,8 +125,9 @@ CV_MAX_BYTES = 5 * 1024 * 1024
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Business calendar (D-08 pending; A-03)
-WORK_WEEK = env.list("WORK_WEEK", default=["MON", "TUE", "WED", "THU", "FRI"])
+# Business calendar (A-03, D-08 Approved): Saturday–Thursday, Friday is the weekend.
+WORK_WEEK = env.list("WORK_WEEK", default=["SAT", "SUN", "MON", "TUE", "WED", "THU"])
+WORK_DAY_HOURS = 8  # every working day (no half-days, Known limitations)
 
 # --- DRF -------------------------------------------------------------------
 REST_FRAMEWORK = {

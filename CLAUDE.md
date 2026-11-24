@@ -9,7 +9,7 @@ built for the OmniTeckno full-stack assessment. Deadline: **Sat 28 Nov 2026, 16:
   task before writing code. Business rules are `BR-01…BR-36`, tests are `T-01…T-38`, features `F01…F12`.
 - Do not change architecture, business rules, models or API shape on your own. If the spec is unclear or seems
   wrong, **stop and ask** — never guess. Changes go into the spec's Decision Log first.
-- Open decision: **D-08** work week (default Mon–Fri, 8 h/day, configurable via `WORK_WEEK`).
+- **D-08 (Approved):** work week Saturday–Thursday, Friday is the weekend, 8 h/day (`WORK_WEEK` default `SAT,SUN,MON,TUE,WED,THU`, configurable).
 
 ## Stack (pin exact versions in requirements.txt / package-lock.json once installed)
 

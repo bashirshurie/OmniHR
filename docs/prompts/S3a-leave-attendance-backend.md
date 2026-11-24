@@ -15,7 +15,7 @@ Backend only.
    per-company unique constraints). `PublicHoliday` is per company. `LeaveType.requires_balance=False` for
    Unpaid. DB check on LeaveBalance: `used + pending <= entitled` and all ≥ 0 (BR-19 last line of defence).
 2. **Calculations (pure functions, `apps/leave/calculations.py`, unit-tested):**
-   `working_days(company, start, end)` — weekdays from settings `WORK_WEEK` (default Mon–Fri, D-08) minus that
+   `working_days(company, start, end)` — weekdays from settings `WORK_WEEK` (default Sat–Thu, Friday weekend — D-08) minus that
    company's PublicHoliday rows (BR-17). `prorated_entitlement(annual_days, hire_date, year)` rounded to 0.5
    (SPEC §6). Attendance: `hours(clock_in, clock_out)` capped at 16, `overtime(hours)` = max(0, hours − 8).
 3. **Balances via the S2 hook:** implement `on_employee_created` (or register a handler it calls) so every new

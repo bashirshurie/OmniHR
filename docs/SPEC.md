@@ -14,12 +14,12 @@ OmniHR waa MVP multi-tenant ah (row-level, BR-37) oo daboolaya 12 feature (F01�
 
 - **A-01 Multi-tenant (row-level):** every business record belongs to one Company; users only see their own company's data. OmniTeckno is the main demo company; Horizon Logistics exists to demonstrate isolation. (D-14 — replaces the earlier single-tenant assumption.)
 - **A-02 Waqtiga:** waxaa lagu kaydiyaa UTC. Taariikhaha ganacsiga (attendance, leave, payroll month) waxaa lagu xisaabiyaa **Africa/Nairobi (EAT)**.
-- **A-03 Toddobaadka shaqada:** Isniin–Jimce (setting `WORK_WEEK`), maalintii 8 saac. Fasaxyada rasmiga ah waxaa lagu kaydiyaa table `PublicHoliday`.
+- **A-03 Toddobaadka shaqada:** Sabti–Khamiis; Jimcuhu waa weekend-ka (setting `WORK_WEEK`, default `SAT,SUN,MON,TUE,WED,THU`), maalintii 8 saac (D-08). Fasaxyada rasmiga ah waxaa lagu kaydiyaa table `PublicHoliday`.
 - **A-04 Lacagta:** USD, `Decimal(12,2)`. Payroll waa **simulated**: lacag lama bixinayo, bank-na laguma xirayo.
 - **A-05 Email:** waa simulated (console/outbox log). Shaqaalaha cusub waxaa la siinayaa temporary password oo HR-ka hal mar loo muujinayo; login-ka koowaad waxaa lagu qasbayaa password beddel.
 - **A-06 Candidates:** user account ma laha. Waxay ka codsadaan Careers (public). Candidate waxaa lagu aqoonsadaa email-kiisa (case-insensitive).
 
-**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is enforced **only** on public Careers (inactive slug → 404); it does **not** block login (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin), offer approval can be done by the same HR user who submitted it; production would require a second approver (D-22), an onboarding task cannot be re-opened once completed (S2), employees are never deleted (offboarding is the only exit, D-27).
+**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is enforced **only** on public Careers (inactive slug → 404); it does **not** block login (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin), offer approval can be done by the same HR user who submitted it; production would require a second approver (D-22), an onboarding task cannot be re-opened once completed (S2), employees are never deleted (offboarding is the only exit, D-27), a leave request must start and end in the same calendar year (split a Dec–Jan absence into two requests, D-34), an HR Admin's own leave can only be approved by another HR Admin or their manager — with a single HR Admin who has no manager (the demo) nobody can approve it (D-38), Thursday half-days are not supported: every working day is 8 hours (D-08).
 
 **Constraints:** React, Django REST Framework, PostgreSQL, Nginx, Linux VPS (waajib). Hal developer, 4 maalmood.
 
@@ -67,13 +67,13 @@ Waxaa jira 39 sharci. 3-da assignment-ka ka yimid waa **BR-01, BR-19, BR-29**. S
 | BR-14     | Offer accepted → hal transaction: User (EMPLOYEE, temp password, must_change_password), Employee (`onboarding`, employee_no `OMN-0001`), onboarding tasks (template), leave balances (prorated). Email User ahaan u jira oo Employee leh → 409, wax walbana waa la rollback-gareeyaa | `email_in_use`                           |
 | BR-15     | Marka dhammaan required onboarding tasks la dhammeeyo, Employee-ku wuxuu si toos ah u noqdaa `active`                                                                                                                                                                                | —                                        |
 | BR-16     | employee_no waa unique, lama beddeli karo                                                                                                                                                                                                                                            | field error                              |
-| BR-17     | Maalmaha fasaxa = maalmaha shaqada start→end (inclusive), aan ku jirin weekends iyo PublicHoliday                                                                                                                                                                                    | —                                        |
-| BR-18     | end ≥ start; ≥ 1 maalin shaqo; start ≥ maanta (HR backdate kara); kuma dhici karo request kale oo pending/approved ah                                                                                                                                                                | `leave_overlap`                          |
+| BR-17     | Maalmaha fasaxa = maalmaha shaqada start→end (inclusive), aan ku jirin weekends iyo PublicHoliday. PublicHoliday ku dhex jira request pending/approved ah lama tirtiri karo, taariikhdiisana lama beddeli karo (D-35)                                                                | `in_use` (409)                           |
+| BR-18     | end ≥ start; ≥ 1 maalin shaqo; start ≥ maanta (HR backdate kara); kuma dhici karo request kale oo pending/approved ah; shaqaaluhu waa inuu yahay `onboarding` ama `active`                                                                                                           | `leave_overlap`, `employee_not_eligible` (409) |
 | **BR-19** | Available = entitled − used − pending. Submit-ka iyo approve-ka (row lock) labadaba waa la hubiyaa; balance-ku **marna kama yaraan karo 0** (DB check)                                                                                                                               | `insufficient_balance`                   |
 | BR-20     | Approver = manager-ka shaqaalaha ama HR; qofna ma ansixin karo request-kiisa                                                                                                                                                                                                         | `forbidden`                              |
 | BR-21     | Approved leave waa la cancel-gareyn karaa ka hor start; maalmaha waa la soo celiyaa                                                                                                                                                                                                  | `invalid_transition`                     |
-| BR-22     | Isbeddel kasta oo balance ah wuxuu qorayaa LeaveLedger entry (grant, deduct, restore, adjust) iyo reference                                                                                                                                                                          | —                                        |
-| BR-23     | Hal attendance record maalintii (EAT). Clock-in hal mar; clock-out wuxuu u baahan yahay clock-in, waana inuu ka dambeeyaa                                                                                                                                                            | `already_clocked_in`                     |
+| BR-22     | Isbeddel kasta oo balance ah wuxuu qorayaa LeaveLedger entry (grant, deduct, restore, adjust) iyo reference. LeaveType leh balances ama requests lama tirtiri karo, `requires_balance`-kiisana lama beddeli karo (D-35)                                                              | `in_use` (409)                           |
+| BR-23     | Hal attendance record maalintii (EAT). Clock-in hal mar; clock-out wuxuu u baahan yahay clock-in furan oo maanta ah, hal mar, waana inuu ka dambeeyaa; shaqaaluhu waa inuu yahay `onboarding` ama `active`                                                                           | `already_clocked_in`, `not_clocked_in`, `already_clocked_out`, `employee_not_eligible` (409) |
 | BR-24     | Clock-out la'aan → `incomplete`. Sixitaanka waxaa sameeya HR oo sabab qora (audited)                                                                                                                                                                                                 | —                                        |
 | BR-25     | Clock-in laguma samayn karo maalin approved leave ah                                                                                                                                                                                                                                 | `on_leave`                               |
 | BR-26     | Hal PayrollPeriod bishii. Generate wuxuu abuuraa input employee kasta oo bishaas shaqeeyey (prorated)                                                                                                                                                                                | `period_exists`                          |
@@ -198,14 +198,14 @@ Xisaab kasta waa function saafi ah (pure function) oo ku jira `calculations.py`,
 | tax (simulated)  | gross × `PAYROLL_TAX_RATE` (default 5%)                                                       |
 | net              | gross − tax − other_deductions; waa inuu ≥ 0 yahay                                            |
 
-**Tusaale la tijaabin karo (T-24):** Nov 2026, 21 maalmood shaqo, fasax rasmi ah ma jiro. base 1,200.00; bisha oo dhan ayuu shaqeeyey; overtime 6 saac; unpaid 2 maalmood; allowances 100.00; other 0.
+**Tusaale la tijaabin karo (T-24):** Nov 2026, 26 maalmood shaqo (Sabti–Khamiis, D-08), fasax rasmi ah ma jiro. base 1,200.00; bisha oo dhan ayuu shaqeeyey; overtime 6 saac; unpaid 2 maalmood; allowances 100.00; other 0.
 
-- daily_rate = 57.142857 · hourly_rate = 7.142857
-- overtime_pay = 6 × 7.142857 × 1.5 = **64.29**
-- unpaid_deduction = 2 × 57.142857 = **114.29**
-- gross = 1,200.00 − 114.29 + 64.29 + 100.00 = **1,250.00**
-- tax = 5% × 1,250.00 = **62.50**
-- net = 1,250.00 − 62.50 − 0 = **1,187.50**
+- daily_rate = 1,200.00 ÷ 26 = 46.153846 · hourly_rate = 5.769231
+- overtime_pay = 6 × 5.769231 × 1.5 = **51.92**
+- unpaid_deduction = 2 × 46.153846 = **92.31**
+- gross = 1,200.00 − 92.31 + 51.92 + 100.00 = **1,259.61**
+- tax = 5% × 1,259.61 = **62.98**
+- net = 1,259.61 − 62.98 − 0 = **1,196.63**
 
 ## 7. RBAC iyo security
 
@@ -252,7 +252,7 @@ API contract-ka buuxa waa OpenAPI-ga laga soo saaro code-ka (`/api/v1/schema/`, 
 - **Base:** `/api/v1/`, JSON, `snake_case`, taariikhaha ISO 8601.
 - **Liisaska:** `?page=1&page_size=20` (max 100), `?search=`, filters (`?status=open&department=3`), `?ordering=-created_at`. Response: `{count, next, previous, results}`.
 - **Status transitions:** `POST /{resource}/{id}/{action}/` (tusaale `jobs/12/approve/`). PATCH status ma beddeli karo.
-- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro / company kale (BR-37) · 409 business rule (transition, lock, duplicate, `job_not_editable`, `department_in_use`, `interview_not_started`) · 429 throttle.
+- **Status codes:** 200/201 guul · 400 validation · 401 auth la'aan · 403 role · 404 ma jiro / scope-ka kuma jiro / company kale (BR-37) · 409 business rule (transition, lock, duplicate, `job_not_editable`, `department_in_use`, `interview_not_started`, `leave_overlap`, `insufficient_balance`, `employee_not_eligible`, `in_use`, `already_clocked_in`, `not_clocked_in`, `already_clocked_out`, `on_leave`) · 429 throttle.
 - **Error format (mid keliya):**
 
 ```json
@@ -306,7 +306,7 @@ Coverage-ka waxaa lagu cabbiraa sharciyada, ma aha tirada tests-ka: **BR kasta o
 | T-21 | Approve naftiisa → 403; cancel approved → restore + ledger                   | BR-20–BR-22  |
 | T-22 | Clock-in labaad → 409                                                        | BR-23        |
 | T-23 | Clock-in maalin fasax → 409 `on_leave`                                       | BR-25        |
-| T-24 | Tusaalaha payroll (Qaybta 6) → net 1,187.50                                  | BR-27        |
+| T-24 | Tusaalaha payroll (Qaybta 6) → net 1,196.63                                  | BR-27        |
 | T-25 | Generate laba jeer isla bil → 409                                            | BR-26        |
 | T-26 | Edit input kadib approve → 409 `payroll_locked` (API)                        | BR-29        |
 | T-27 | Bulk `QuerySet.update()` + raw SQL UPDATE kadib approve → la diiday          | BR-29        |
@@ -366,7 +366,7 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-05 | Leave ledger + `pending` field                                                   | Audit iyo sixitaan                                                       | Approved                           |
 | D-06 | Payroll lock: app layer + PostgreSQL trigger                                     | BR-29 jid kasta                                                          | Approved                           |
 | D-07 | Payroll approver = HR Admin (four-eyes)                                          | Separation of duties                                                     | **Approved (23 Nov)**              |
-| D-08 | Toddobaadka shaqada Isniin–Jimce, 8 saac                                         | A-03, configurable                                                       | **Xaqiijin sugaya**                |
+| D-08 | Toddobaadka shaqada Sabti–Khamiis (Jimce = weekend), 8 saac maalintii            | A-03, configurable (`WORK_WEEK`)                                         | **Approved (24 Nov)**              |
 | D-09 | Hosting: AWS EC2 t3.small + DuckDNS + Let's Encrypt                              | Bilaash / credits                                                        | Approved (AWS verification sugaya) |
 | D-10 | Offer letter = HTML print view, PDF ma jiro                                      | Waqti                                                                    | Approved                           |
 | D-11 | Brand: blue #00AEFF (logo), buttons/links #0077B6, ink #0B1220; tokens brand.css | Logo rasmiga ah; #00AEFF + qoraal cad wuxuu ku dhacayaa WCAG AA (2.47:1) | Approved                           |
@@ -391,3 +391,9 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-30 | `create_employee` with the email of an existing user of the **same** company who has no Employee links that user: role and password are kept, no temporary password is issued. Another company's user, or a user who already has an Employee → `email_in_use` (409) | Internal hires and the S2 seed (every demo user becomes an employee, D-12) | **Approved (24 Nov)** |
 | D-31 | Seed: Amina (HR) has no manager and is the manager of Daniel, Mercy and Hassan | The prompt left the managers of the demo managers open | **Approved (24 Nov)** |
 | D-32 | Self access for every role (D-12): any user may read their own Employee record (`employees/{own id}/`, `me/employee/`) and PATCH `phone` / `address` on it (other fields → 400). HM scope = team ∪ self; Payroll = all (read) ∪ self; Employee = self. HR keeps the D-29 set on everyone, themself included. HM sees their own `base_salary`. **Onboarding tasks:** every user, whatever their role, lists their own tasks and completes their own `owner_role=EMPLOYEE` tasks; scope is HR = all, HM = team ∪ self, everyone else (Payroll included) = self, so another employee's task → 404 | HR, HM and Payroll users are employees too | **Approved (24 Nov)** |
+| D-33 | Leave balances on hire (`on_employee_created`): one LeaveBalance per `requires_balance` type for `max(hire_date.year, current year)`, prorated by `prorated_entitlement` only when hired in that year (otherwise the full `annual_days`), with a `grant` ledger entry. `manage.py grant_leave_year <year>` (idempotent) grants the full year to every onboarding/active employee who has no balance for it | The literal "hire year" gives employees hired years ago a useless old balance | **Approved (24 Nov)** |
+| D-34 | A leave request must start and end in the same calendar year (else 400 on `end_date`); its balance is the one of `start_date.year` | Balances are per year; listed under Known limitations | **Approved (24 Nov)** |
+| D-35 | Delete rules: a LeaveType with any balance or request → `in_use` (409); a PublicHoliday inside a pending/approved leave request → `in_use` (409); otherwise deleted. Stored `days` of existing requests are never recalculated | Keeps the ledger and approved days consistent | **Approved (24 Nov)** |
+| D-36 | HR correction (`attendance/{id}/correct/`) is allowed on `incomplete`, `complete` and `corrected` records (→ `corrected`); an `open` record of today cannot be corrected. Overtime for payroll counts `complete` and `corrected` days | Wrong clock times on a complete day must be fixable; a corrected day has real hours | **Approved (24 Nov)** |
+| D-37 | Timesheet day status: a record → `present` (complete / corrected, or open today) or `incomplete` (incomplete, or open on a past day); without a record: `holiday` › `weekend` › `on_leave` (approved leave on a working day, so leave totals equal the request's days) › `absent` (past working day). Today/future working days without a record and days before the hire date → `null` | One status per day, no guessing about the future | **Approved (24 Nov)** |
+| D-38 | Leave approver: HR Admin, or a Hiring Manager who is the employee's manager (`Employee.manager`); never the requester (`forbidden`, 403). Payroll Officer reads all leave/attendance, never approves | BR-20; listed under Known limitations (single HR without a manager) | **Approved (24 Nov)** |
