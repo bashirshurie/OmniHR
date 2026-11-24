@@ -95,5 +95,6 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{company:<18} departments={counts['departments']} jobs={counts['jobs']} "
                 f"candidates={counts['candidates']} applications={counts['applications']} "
-                f"(new: {counts['applications_created']})"
+                f"(new: {counts['applications_created']}) new scores={counts['scores']} "
+                f"interviews={counts['interviews']} offers={counts['offers']}"
             )

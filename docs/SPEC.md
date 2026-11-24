@@ -19,7 +19,7 @@ OmniHR waa MVP multi-tenant ah (row-level, BR-37) oo daboolaya 12 feature (F01�
 - **A-05 Email:** waa simulated (console/outbox log). Shaqaalaha cusub waxaa la siinayaa temporary password oo HR-ka hal mar loo muujinayo; login-ka koowaad waxaa lagu qasbayaa password beddel.
 - **A-06 Candidates:** user account ma laha. Waxay ka codsadaan Careers (public). Candidate waxaa lagu aqoonsadaa email-kiisa (case-insensitive).
 
-**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is enforced **only** on public Careers (inactive slug → 404); it does **not** block login (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin).
+**Scope-ka ka baxsan (Known limitations):** password reset by email, notifications (stretch goal oo kaliya), PDF generation (offer letter = HTML print view), half-day leave, SSO, lacag bixin dhab ah, `Company.is_active` is enforced **only** on public Careers (inactive slug → 404); it does **not** block login (users of a deactivated company can still log in), tenant self-signup / company admin UI (companies come from the seed or the Django admin), offer approval can be done by the same HR user who submitted it; production would require a second approver (D-22).
 
 **Constraints:** React, Django REST Framework, PostgreSQL, Nginx, Linux VPS (waajib). Hal developer, 4 maalmood.
 
@@ -161,6 +161,8 @@ Waxaa jira 22 table oo ganacsi ah (19-kii hore iyo LeaveLedger, PublicHoliday iy
 | PayrollPeriod | draft → in_review → approved 🔒 · in_review → draft (return)                           | Payroll Officer, HR                              |
 | Review        | draft → submitted → acknowledged                                                       | HM/HR, Employee                                  |
 | Offboarding   | initiated → completed                                                                  | HR, HM                                           |
+
+**Offer acceptance contract (S1 → S2):** `accept_offer(offer_id, actor) -> AcceptResult(offer, application, employee=None)` locks the offer row (`select_for_update`) inside `transaction.atomic` and is idempotent: an already accepted offer returns the previous result and creates nothing (200); declined / expired / not-sent → `invalid_transition` (409); past `expires_at` → the offer is set to `expired` (committed, application → `rejected`, reason `offer_expired`, D-21) and `offer_expired` (409) is raised. Otherwise offer → `accepted`, application → `hired`, `close_job_if_filled(job)` (BR-13), then `on_offer_accepted(offer, actor)` runs in the **same** transaction. In S1 that hook only writes an audit entry; S2 creates User + Employee + onboarding tasks + leave balances there (BR-14), and any exception it raises rolls back the whole acceptance.
 
 Transition kasta wuxuu maraa `transition(obj, to, actor)` oo hubiya map-ka kor ku xusan, ku dhex jira `transaction.atomic`, kuna qora AuditLog. Status-ka si toos ah (PATCH) looma beddeli karo.
 
@@ -371,3 +373,8 @@ Design-ka (spec-kan) waa hal mar; dhismuhu waa slice-slice. Slice kasta wuxuu ma
 | D-15 | CV is stored per Application (`Application.cv_file`); Candidate has no file | A candidate may apply to several jobs (BR-04); each application keeps the CV it was sent with | **Approved (24 Nov)** |
 | D-16 | `Job.closes_on` is a date (Africa/Nairobi), open through the end of that day | Simpler for HR forms; matches business dates (A-02) | **Approved (24 Nov)** |
 | D-17 | Owner HM `revise` action: rejected → draft | The state machine had no actor for rejected → draft | **Approved (24 Nov)** |
+| D-18 | Interviewer = active user of the same company with role HR_ADMIN or HIRING_MANAGER; other roles → 400 field error on `interviewer` | Only those roles see the interview board (D-12) | **Approved (24 Nov)** |
+| D-19 | Interviewer overlap (BR-08) counts only `scheduled` interviews over `[scheduled_at, scheduled_at + duration)`; completed / cancelled / no_show free the slot | A cancelled slot must be bookable again | **Approved (24 Nov)** |
+| D-20 | Offer `salary` / `start_date` editable (PATCH) only while `draft`, salary re-checked against the job range; offers are never deleted | One offer per application (BR-09) — a typo must be fixable; history is kept | **Approved (24 Nov)** |
+| D-21 | Offer expiry: a `sent` offer past `expires_at` becomes `expired` lazily (on accept/decline) or via `manage.py expire_offers` (cron); the application → `rejected`, reason `offer_expired`. API exposes `is_expired` | Expired offers must not leave applications stuck in `offered` | **Approved (24 Nov)** |
+| D-22 | Offer submit and approve may be done by the same HR user (MVP) | Single HR Admin in the demo; listed under Known limitations | **Approved (24 Nov)** |

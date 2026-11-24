@@ -1,10 +1,12 @@
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponse
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -18,12 +20,18 @@ from apps.core.utils import client_ip
 from apps.organization.models import Company
 
 from . import services
-from .filters import ApplicationFilter, JobFilter, PublicJobFilter
-from .models import Application, Job
+from .filters import ApplicationFilter, InterviewFilter, JobFilter, OfferFilter, PublicJobFilter
+from .models import Application, Interview, Job, Offer
 from .serializers import (
+    ApplicationDetailSerializer,
     ApplicationSerializer,
     ApplicationTransitionSerializer,
+    CandidateScoreSerializer,
+    InterviewCompleteSerializer,
+    InterviewSerializer,
     JobSerializer,
+    OfferLetterSerializer,
+    OfferSerializer,
     PublicApplicationResultSerializer,
     PublicApplicationSerializer,
     PublicJobSerializer,
@@ -35,7 +43,11 @@ PUBLIC_EXEMPT = "public: scoped by company slug"
 
 
 def _is_hiring_manager(user) -> bool:
-    return user.role == Role.HIRING_MANAGER
+    return getattr(user, "role", None) == Role.HIRING_MANAGER
+
+
+def _forbid():
+    raise PermissionDenied("You do not have permission to perform this action.", code="forbidden")
 
 
 # --- jobs (F01) --------------------------------------------------------------------------------------
@@ -153,10 +165,48 @@ class ApplicationViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
     ordering = ["-created_at", "-id"]
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = services.with_score_totals(super().get_queryset())
         if _is_hiring_manager(self.request.user):
             queryset = queryset.filter(job__hiring_manager=self.request.user)
+        if self.action == "retrieve":
+            queryset = queryset.prefetch_related("scores__scorer", "interviews__interviewer")
         return queryset
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return ApplicationDetailSerializer
+        return super().get_serializer_class()
+
+    @extend_schema(methods=["GET"], request=None, responses=CandidateScoreSerializer(many=True))
+    @extend_schema(
+        methods=["POST"],
+        request=CandidateScoreSerializer,
+        responses={
+            200: CandidateScoreSerializer,
+            201: CandidateScoreSerializer,
+            409: OpenApiResponse(description="invalid_stage"),
+        },
+    )
+    @action(detail=True, methods=["get", "post"], pagination_class=None, filterset_class=None)
+    def scores(self, request, pk=None):
+        """F03 / BR-07. GET: all scores. POST: your score (1-5 x 3); a second POST updates it.
+        Only while the application is in screening or interview."""
+        application = self.get_object()
+        if request.method == "GET":
+            scores = application.scores.select_related("scorer")
+            return Response(CandidateScoreSerializer(scores, many=True).data)
+        body = CandidateScoreSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        score, created = services.upsert_score(
+            application=application,
+            scorer=request.user,
+            data=body.validated_data,
+            ip=client_ip(request),
+        )
+        return Response(
+            CandidateScoreSerializer(score).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
     @extend_schema(request=ApplicationTransitionSerializer, responses=ApplicationSerializer)
     @action(detail=True, methods=["post"])
@@ -203,6 +253,239 @@ class ApplicationViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
             ip=client_ip(request),
         )
         return response
+
+
+# --- interviews (F04) --------------------------------------------------------------------------------
+
+
+@extend_schema(tags=["interviews"])
+class InterviewViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
+    """Interview board. HR: all. Hiring Manager: interviews for own jobs or where they are the
+    interviewer (others → 404). Schedule / edit / delete / cancel: HR or the job's hiring
+    manager (an HM who is only the interviewer → 403). Complete / no_show: also the interviewer."""
+
+    queryset = Interview.objects.select_related(
+        "application__candidate", "application__job", "interviewer"
+    )
+    serializer_class = InterviewSerializer
+    permission_classes = [IsHROrHiringManager]
+    filterset_class = InterviewFilter
+    search_fields = ["application__candidate__full_name", "application__job__title"]
+    ordering_fields = ["scheduled_at", "created_at", "status"]
+    ordering = ["scheduled_at", "id"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if _is_hiring_manager(user):
+            queryset = queryset.filter(Q(application__job__hiring_manager=user) | Q(interviewer=user))
+        return queryset
+
+    def get_serializer(self, *args, **kwargs):
+        serializer = super().get_serializer(*args, **kwargs)
+        fields = getattr(serializer, "fields", None)
+        application = fields.get("application") if fields is not None else None
+        if (
+            application is not None
+            and not application.read_only
+            and _is_hiring_manager(self.request.user)
+        ):
+            # An HM schedules only for own jobs; another job's application id behaves like a
+            # non-existent one (400 field error).
+            application.queryset = Application.objects.filter(job__hiring_manager=self.request.user)
+        return serializer
+
+    def _require(self, interview, *, interviewer_allowed=False):
+        user = self.request.user
+        if user.role == Role.HR_ADMIN:
+            return
+        if interview.application.job.hiring_manager_id == user.pk:
+            return
+        if interviewer_allowed and interview.interviewer_id == user.pk:
+            return
+        _forbid()
+
+    def _respond(self, interview):
+        fresh = self.get_queryset().get(pk=interview.pk)
+        return Response(self.get_serializer(fresh).data)
+
+    def perform_create(self, serializer):
+        data = dict(serializer.validated_data)
+        serializer.instance = services.schedule_interview(
+            application=data.pop("application"),
+            actor=self.request.user,
+            data=data,
+            ip=client_ip(self.request),
+        )
+
+    def perform_update(self, serializer):
+        self._require(serializer.instance)
+        serializer.instance = services.update_interview(
+            interview=serializer.instance,
+            actor=self.request.user,
+            data=serializer.validated_data,
+            ip=client_ip(self.request),
+        )
+
+    def perform_destroy(self, instance):
+        self._require(instance)
+        services.delete_interview(
+            interview=instance, actor=self.request.user, ip=client_ip(self.request)
+        )
+
+    @extend_schema(request=InterviewCompleteSerializer, responses=InterviewSerializer)
+    @action(detail=True, methods=["post"])
+    def complete(self, request, pk=None):
+        """scheduled → completed (feedback required, rating 1–5)."""
+        interview = self.get_object()
+        self._require(interview, interviewer_allowed=True)
+        body = InterviewCompleteSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        services.complete_interview(
+            interview=interview,
+            actor=request.user,
+            feedback=body.validated_data.get("feedback", ""),
+            rating=body.validated_data.get("rating"),
+            ip=client_ip(request),
+        )
+        return self._respond(interview)
+
+    @extend_schema(request=None, responses=InterviewSerializer)
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """scheduled → cancelled."""
+        interview = self.get_object()
+        self._require(interview)
+        services.cancel_interview(interview=interview, actor=request.user, ip=client_ip(request))
+        return self._respond(interview)
+
+    @extend_schema(request=None, responses=InterviewSerializer)
+    @action(detail=True, methods=["post"])
+    def no_show(self, request, pk=None):
+        """scheduled → no_show."""
+        interview = self.get_object()
+        self._require(interview, interviewer_allowed=True)
+        services.no_show_interview(interview=interview, actor=request.user, ip=client_ip(request))
+        return self._respond(interview)
+
+
+# --- offers (F05) ------------------------------------------------------------------------------------
+
+
+@extend_schema(tags=["offers"])
+class OfferViewSet(
+    TenantScopedViewSetMixin,
+    mixins.CreateModelMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Offers. HR: create (draft), edit while draft, submit, approve, send, accept, decline.
+    Hiring Manager: read offers for own jobs (others → 404; writes → 403). No delete."""
+
+    queryset = Offer.objects.select_related(
+        "company", "application__candidate", "application__job__department"
+    )
+    serializer_class = OfferSerializer
+    filterset_class = OfferFilter
+    search_fields = ["application__candidate__full_name", "application__job__title"]
+    ordering_fields = ["created_at", "status", "expires_at"]
+    ordering = ["-created_at", "-id"]
+
+    READ_ACTIONS = {"list", "retrieve", "letter"}
+
+    def get_permissions(self):
+        if self.action in self.READ_ACTIONS:
+            return [IsHROrHiringManager()]
+        return [IsHRAdmin()]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if _is_hiring_manager(self.request.user):
+            queryset = queryset.filter(application__job__hiring_manager=self.request.user)
+        return queryset
+
+    def _respond(self, offer):
+        fresh = self.get_queryset().get(pk=offer.pk)
+        return Response(self.get_serializer(fresh).data)
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        serializer.instance = services.create_offer(
+            application=data["application"],
+            actor=self.request.user,
+            salary=data["salary"],
+            start_date=data["start_date"],
+            ip=client_ip(self.request),
+        )
+
+    def perform_update(self, serializer):
+        serializer.instance = services.update_offer(
+            offer=serializer.instance,
+            actor=self.request.user,
+            data=serializer.validated_data,
+            ip=client_ip(self.request),
+        )
+
+    @extend_schema(request=None, responses=OfferSerializer)
+    @action(detail=True, methods=["post"])
+    def submit(self, request, pk=None):
+        """draft → pending_approval."""
+        offer = services.submit_offer(
+            offer=self.get_object(), actor=request.user, ip=client_ip(request)
+        )
+        return self._respond(offer)
+
+    @extend_schema(request=None, responses=OfferSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        """pending_approval → approved."""
+        offer = services.approve_offer(
+            offer=self.get_object(), actor=request.user, ip=client_ip(request)
+        )
+        return self._respond(offer)
+
+    @extend_schema(request=None, responses=OfferSerializer)
+    @action(detail=True, methods=["post"])
+    def send(self, request, pk=None):
+        """approved → sent (expires in 7 days); application → offered."""
+        offer = services.send_offer(offer=self.get_object(), actor=request.user, ip=client_ip(request))
+        return self._respond(offer)
+
+    @extend_schema(
+        request=None,
+        responses={
+            200: OfferSerializer,
+            409: OpenApiResponse(description="invalid_transition / offer_expired"),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def accept(self, request, pk=None):
+        """sent → accepted; application → hired; the job closes when filled. Idempotent."""
+        result = services.accept_offer(self.get_object().pk, request.user, ip=client_ip(request))
+        return self._respond(result.offer)
+
+    @extend_schema(
+        request=None,
+        responses={
+            200: OfferSerializer,
+            409: OpenApiResponse(description="invalid_transition / offer_expired"),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def decline(self, request, pk=None):
+        """sent → declined; application → rejected (offer_declined); the job stays open."""
+        offer = services.decline_offer(
+            offer=self.get_object(), actor=request.user, ip=client_ip(request)
+        )
+        return self._respond(offer)
+
+    @extend_schema(request=None, responses=OfferLetterSerializer)
+    @action(detail=True, methods=["get"])
+    def letter(self, request, pk=None):
+        """Data for the offer letter's HTML print view (D-10)."""
+        return Response(OfferLetterSerializer(services.offer_letter(self.get_object())).data)
 
 
 # --- public careers (F02, no auth) -------------------------------------------------------------------

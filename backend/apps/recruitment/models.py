@@ -1,4 +1,5 @@
-"""Recruitment (F01, F02): Job, Candidate, Application. All tenant-owned (BR-37)."""
+"""Recruitment (F01–F05): Job, Candidate, Application, CandidateScore, Interview, Offer.
+All tenant-owned (BR-37)."""
 
 import uuid
 
@@ -152,3 +153,163 @@ class Application(TenantModel):
 
     def __str__(self):
         return f"{self.candidate} → {self.job}"
+
+
+# --- scoring, interviews, offers (F03–F05) -----------------------------------------------------------
+
+
+class CandidateScore(TenantModel):
+    """One score per scorer per application (BR-07); each criterion 1–5."""
+
+    application = models.ForeignKey(Application, on_delete=models.PROTECT, related_name="scores")
+    scorer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="candidate_scores"
+    )
+    skills = models.PositiveSmallIntegerField()
+    experience = models.PositiveSmallIntegerField()
+    culture = models.PositiveSmallIntegerField()
+    comment = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "application", "scorer"], name="score_company_application_scorer_uq"
+            ),
+            *[
+                models.CheckConstraint(
+                    condition=models.Q(**{f"{c}__gte": 1, f"{c}__lte": 5}), name=f"score_{c}_1_5"
+                )
+                for c in ("skills", "experience", "culture")
+            ],
+        ]
+
+    def __str__(self):
+        return f"Score by {self.scorer_id} on application {self.application_id}"
+
+
+class InterviewStatus(models.TextChoices):
+    SCHEDULED = "scheduled", "Scheduled"
+    COMPLETED = "completed", "Completed"
+    CANCELLED = "cancelled", "Cancelled"
+    NO_SHOW = "no_show", "No show"
+
+
+# SPEC §5: scheduled → completed / cancelled / no_show
+INTERVIEW_TRANSITIONS = {
+    InterviewStatus.SCHEDULED: {
+        InterviewStatus.COMPLETED,
+        InterviewStatus.CANCELLED,
+        InterviewStatus.NO_SHOW,
+    },
+    InterviewStatus.COMPLETED: set(),
+    InterviewStatus.CANCELLED: set(),
+    InterviewStatus.NO_SHOW: set(),
+}
+
+
+class InterviewMode(models.TextChoices):
+    ONSITE = "onsite", "On site"
+    VIDEO = "video", "Video call"
+    PHONE = "phone", "Phone"
+
+
+class Interview(TenantModel):
+    application = models.ForeignKey(Application, on_delete=models.PROTECT, related_name="interviews")
+    interviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="interviews"
+    )
+    scheduled_at = models.DateTimeField()
+    duration_min = models.PositiveIntegerField(default=60)
+    mode = models.CharField(max_length=10, choices=InterviewMode.choices, default=InterviewMode.VIDEO)
+    location = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(
+        max_length=20, choices=InterviewStatus.choices, default=InterviewStatus.SCHEDULED
+    )
+    feedback = models.TextField(blank=True, default="")
+    rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["scheduled_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(duration_min__gte=1, duration_min__lte=480),
+                name="interview_duration_1_480",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rating__isnull=True) | models.Q(rating__gte=1, rating__lte=5),
+                name="interview_rating_1_5",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["interviewer", "scheduled_at"], name="interview_interviewer_at_idx")
+        ]
+
+    def __str__(self):
+        return f"Interview {self.pk} for application {self.application_id}"
+
+
+class OfferStatus(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    PENDING_APPROVAL = "pending_approval", "Pending approval"
+    APPROVED = "approved", "Approved"
+    SENT = "sent", "Sent"
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
+    EXPIRED = "expired", "Expired"
+
+
+# SPEC §5: draft → pending_approval → approved → sent → accepted / declined / expired
+OFFER_TRANSITIONS = {
+    OfferStatus.DRAFT: {OfferStatus.PENDING_APPROVAL},
+    OfferStatus.PENDING_APPROVAL: {OfferStatus.APPROVED},
+    OfferStatus.APPROVED: {OfferStatus.SENT},
+    OfferStatus.SENT: {OfferStatus.ACCEPTED, OfferStatus.DECLINED, OfferStatus.EXPIRED},
+    OfferStatus.ACCEPTED: set(),
+    OfferStatus.DECLINED: set(),
+    OfferStatus.EXPIRED: set(),
+}
+
+
+class Offer(TenantModel):
+    """One offer per application (BR-09). Money: Decimal(12,2)."""
+
+    application = models.OneToOneField(Application, on_delete=models.PROTECT, related_name="offer")
+    salary = models.DecimalField(max_digits=12, decimal_places=2)
+    start_date = models.DateField()
+    status = models.CharField(max_length=20, choices=OfferStatus.choices, default=OfferStatus.DRAFT)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="approved_offers",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(salary__gte=0), name="offer_salary_gte_0"),
+        ]
+        indexes = [models.Index(fields=["company", "status"], name="offer_company_status_idx")]
+
+    def __str__(self):
+        return f"Offer {self.pk} for application {self.application_id}"

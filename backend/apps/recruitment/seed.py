@@ -4,15 +4,28 @@ Idempotent: records are looked up by natural keys and only created when missing,
 the seed never overwrites progress made during a demo (statuses, edits)."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from apps.organization.models import Department
 
-from .models import Application, ApplicationStatus, Candidate, Job, JobStatus
-from .services import business_today
+from .models import (
+    Application,
+    ApplicationStatus,
+    Candidate,
+    CandidateScore,
+    Interview,
+    InterviewMode,
+    InterviewStatus,
+    Job,
+    JobStatus,
+    Offer,
+    OfferStatus,
+)
+from .services import OFFER_VALIDITY, business_today
 
 A = ApplicationStatus
 
@@ -54,6 +67,33 @@ OMNI_APPLICATIONS = (
     + [(i, "support", s) for i, s in zip(range(10, 20), [A.APPLIED] * 4 + [A.SCREENING] * 3 + [A.INTERVIEW] * 2 + [A.REJECTED])]
     + [(i, "warehouse", s) for i, s in zip(range(14, 20), [A.REJECTED] * 5 + [A.WITHDRAWN])]
 )  # fmt: skip
+
+# F03: (candidate index, job key, scorer key, (skills, experience, culture))
+OMNI_SCORES = [
+    (5, "backend", "manager", (3, 4, 4)),
+    (6, "backend", "manager", (2, 3, 4)),
+    (9, "backend", "manager", (4, 4, 5)),
+    (9, "backend", "hr", (4, 3, 5)),
+    (10, "backend", "manager", (3, 3, 4)),
+    (11, "backend", "hr", (5, 4, 4)),
+    (17, "support", "manager2", (4, 5, 3)),
+    (18, "support", "manager2", (5, 4, 4)),
+]
+
+# F04: (candidate index, job key, interviewer key, day offset, hour EAT, status, rating)
+# Each offer below needs a completed interview (BR-09), hence two completed interviews.
+OMNI_INTERVIEWS = [
+    (9, "backend", "manager", -2, 10, InterviewStatus.COMPLETED, 4),
+    (18, "support", "manager2", -3, 11, InterviewStatus.COMPLETED, 5),
+    (10, "backend", "manager", 2, 10, InterviewStatus.SCHEDULED, None),
+    (17, "support", "manager2", 3, 14, InterviewStatus.SCHEDULED, None),
+]
+
+# F05: (candidate index, job key, salary, status). The sent offer's application becomes offered.
+OMNI_OFFERS = [
+    (9, "backend", 2200, OfferStatus.APPROVED),
+    (18, "support", 1100, OfferStatus.SENT),
+]
 
 HORIZON_DEPARTMENTS = {"Fleet Operations": None}
 HORIZON_JOBS = [
@@ -153,15 +193,88 @@ def _seed_company(company, users: dict, departments: dict, jobs: list, applicati
     }
 
 
+def _application(company, index: int, job_key: str) -> Application:
+    return Application.objects.select_related("job").get(
+        company=company, job__title=_job_title(job_key), candidate__email=_email(CANDIDATE_NAMES[index])
+    )
+
+
+def _job_title(key: str) -> str:
+    return next(spec.title for spec in OMNI_JOBS if spec.key == key)
+
+
+def _seed_pipeline(company, users: dict) -> dict:
+    """Scores, interviews and offers for OmniTeckno (F03–F05). Created only when missing."""
+    counts = {"scores": 0, "interviews": 0, "offers": 0}
+    for index, job_key, scorer, (skills, experience, culture) in OMNI_SCORES:
+        _, created = CandidateScore.objects.get_or_create(
+            company=company,
+            application=_application(company, index, job_key),
+            scorer=users[scorer],
+            defaults={
+                "skills": skills,
+                "experience": experience,
+                "culture": culture,
+                "comment": "Fictional demo score.",
+            },
+        )
+        counts["scores"] += created
+
+    today = business_today()
+    tz = timezone.get_current_timezone()
+    for index, job_key, interviewer, offset, hour, status, rating in OMNI_INTERVIEWS:
+        when = timezone.make_aware(datetime.combine(today + timedelta(days=offset), time(hour)), tz)
+        completed = status == InterviewStatus.COMPLETED
+        _, created = Interview.objects.get_or_create(
+            company=company,
+            application=_application(company, index, job_key),
+            interviewer=users[interviewer],
+            defaults={
+                "scheduled_at": when,
+                "duration_min": 45,
+                "mode": InterviewMode.VIDEO,
+                "location": "Video call (link sent by email)",
+                "status": status,
+                "feedback": "Strong fundamentals; good communication." if completed else "",
+                "rating": rating,
+                "created_by": users["hr"],
+            },
+        )
+        counts["interviews"] += created
+
+    now = timezone.now()
+    for index, job_key, salary, status in OMNI_OFFERS:
+        application = _application(company, index, job_key)
+        sent = status == OfferStatus.SENT
+        offer, created = Offer.objects.get_or_create(
+            company=company,
+            application=application,
+            defaults={
+                "salary": Decimal(salary),
+                "start_date": today + timedelta(days=30),
+                "status": status,
+                "approved_by": users["hr"],
+                "approved_at": now - timedelta(days=1),
+                "sent_at": now - timedelta(days=1) if sent else None,
+                "expires_at": now - timedelta(days=1) + OFFER_VALIDITY if sent else None,
+                "created_by": users["hr"],
+            },
+        )
+        if created and sent and application.status == ApplicationStatus.INTERVIEW:
+            application.status = ApplicationStatus.OFFERED
+            application.save(update_fields=["status", "updated_at"])
+        counts["offers"] += created
+    return counts
+
+
 def seed_recruitment(*, omniteckno, horizon, users: dict) -> dict:
     """`users` maps keys (manager, manager2, hr, horizon_hr) to User objects."""
     omni_users = {"manager": users["manager"], "manager2": users["manager2"], "hr": users["hr"]}
     horizon_users = {"hr": users["horizon_hr"]}
-    return {
-        omniteckno.name: _seed_company(
-            omniteckno, omni_users, OMNI_DEPARTMENTS, OMNI_JOBS, OMNI_APPLICATIONS
-        ),
-        horizon.name: _seed_company(
-            horizon, horizon_users, HORIZON_DEPARTMENTS, HORIZON_JOBS, HORIZON_APPLICATIONS
-        ),
-    }
+    omni = _seed_company(omniteckno, omni_users, OMNI_DEPARTMENTS, OMNI_JOBS, OMNI_APPLICATIONS)
+    omni.update(_seed_pipeline(omniteckno, omni_users))
+    horizon_counts = _seed_company(
+        horizon, horizon_users, HORIZON_DEPARTMENTS, HORIZON_JOBS, HORIZON_APPLICATIONS
+    )
+    horizon_counts.update({"scores": 0, "interviews": 0, "offers": 0})
+    return {omniteckno.name: omni, horizon.name: horizon_counts}

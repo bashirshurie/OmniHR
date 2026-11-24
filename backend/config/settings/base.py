@@ -183,6 +183,8 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "JobStatusEnum": "apps.recruitment.models.JobStatus",
         "ApplicationStatusEnum": "apps.recruitment.models.ApplicationStatus",
+        "InterviewStatusEnum": "apps.recruitment.models.InterviewStatus",
+        "OfferStatusEnum": "apps.recruitment.models.OfferStatus",
     },
 }
 

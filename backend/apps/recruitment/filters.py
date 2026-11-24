@@ -3,7 +3,16 @@ all companies and answer 400 vs empty, leaking whether another tenant's id exist
 
 import django_filters
 
-from .models import Application, ApplicationStatus, Job, JobStatus
+from .models import (
+    Application,
+    ApplicationStatus,
+    Interview,
+    InterviewStatus,
+    Job,
+    JobStatus,
+    Offer,
+    OfferStatus,
+)
 
 
 class JobFilter(django_filters.FilterSet):
@@ -31,3 +40,28 @@ class PublicJobFilter(django_filters.FilterSet):
     class Meta:
         model = Job
         fields = ["department"]
+
+
+class InterviewFilter(django_filters.FilterSet):
+    """date_from / date_to are business dates (Africa/Nairobi), inclusive."""
+
+    date_from = django_filters.DateFilter(field_name="scheduled_at", lookup_expr="date__gte")
+    date_to = django_filters.DateFilter(field_name="scheduled_at", lookup_expr="date__lte")
+    interviewer = django_filters.NumberFilter(field_name="interviewer_id")
+    status = django_filters.MultipleChoiceFilter(choices=InterviewStatus.choices)
+    application = django_filters.NumberFilter(field_name="application_id")
+    job = django_filters.NumberFilter(field_name="application__job_id")
+
+    class Meta:
+        model = Interview
+        fields = ["date_from", "date_to", "interviewer", "status", "application", "job"]
+
+
+class OfferFilter(django_filters.FilterSet):
+    status = django_filters.MultipleChoiceFilter(choices=OfferStatus.choices)
+    application = django_filters.NumberFilter(field_name="application_id")
+    job = django_filters.NumberFilter(field_name="application__job_id")
+
+    class Meta:
+        model = Offer
+        fields = ["status", "application", "job"]

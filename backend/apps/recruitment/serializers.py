@@ -1,10 +1,20 @@
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.core.tenancy import TenantModelSerializer
+from apps.accounts.models import User
+from apps.core.tenancy import TenantModelSerializer, TenantPrimaryKeyRelatedField
 
 from . import services
-from .models import Application, ApplicationStatus, Candidate, Job
+from .models import (
+    Application,
+    ApplicationStatus,
+    Candidate,
+    CandidateScore,
+    Interview,
+    Job,
+    Offer,
+)
 
 PIPELINE_SCHEMA = {
     "type": "object",
@@ -101,12 +111,12 @@ class ApplicationJobSerializer(serializers.ModelSerializer):
 
 
 class ApplicationSerializer(serializers.ModelSerializer):
-    """Read-only view of an application (list + detail). Scores, interviews and offer are added
-    in S1-a2."""
+    """Read-only view of an application in lists; the detail adds scores, interviews, offer."""
 
     candidate = CandidateSerializer(read_only=True)
     job = ApplicationJobSerializer(read_only=True)
     has_cv = serializers.SerializerMethodField()
+    average_score = serializers.SerializerMethodField()
 
     class Meta:
         model = Application
@@ -119,6 +129,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "cover_letter",
             "rejected_reason",
             "has_cv",
+            "average_score",
             "created_at",
             "updated_at",
         ]
@@ -127,10 +138,217 @@ class ApplicationSerializer(serializers.ModelSerializer):
     def get_has_cv(self, application) -> bool:
         return bool(application.cv_file)
 
+    @extend_schema_field(OpenApiTypes.NUMBER)
+    def get_average_score(self, application):
+        """Mean of skills/experience/culture over all scorers (2 decimals), null if unscored."""
+        return services.average_score(application)
+
 
 class ApplicationTransitionSerializer(serializers.Serializer):
     to = serializers.ChoiceField(choices=services.MANUAL_APPLICATION_MOVES)
     reason = serializers.CharField(allow_blank=True, required=False, max_length=2000)
+
+
+# --- scoring (F03) -----------------------------------------------------------------------------------
+
+
+class CandidateScoreSerializer(serializers.ModelSerializer):
+    """BR-07: each criterion 1–5 (out of range → 400 field error)."""
+
+    skills = serializers.IntegerField(min_value=1, max_value=5)
+    experience = serializers.IntegerField(min_value=1, max_value=5)
+    culture = serializers.IntegerField(min_value=1, max_value=5)
+    comment = serializers.CharField(allow_blank=True, required=False, max_length=2000, default="")
+    scorer_name = serializers.CharField(source="scorer.full_name", read_only=True)
+    average = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CandidateScore
+        fields = [
+            "id",
+            "application",
+            "scorer",
+            "scorer_name",
+            "skills",
+            "experience",
+            "culture",
+            "average",
+            "comment",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "application", "scorer", "created_at", "updated_at"]
+
+    @extend_schema_field(OpenApiTypes.NUMBER)
+    def get_average(self, score):
+        return services.average_of(score.skills + score.experience + score.culture, 1)
+
+
+# --- interviews (F04) --------------------------------------------------------------------------------
+
+
+class InterviewSerializer(TenantModelSerializer):
+    """`application` is set on create only; status, feedback and rating change only through
+    the complete / cancel / no_show actions."""
+
+    interviewer = TenantPrimaryKeyRelatedField(queryset=User.objects.all())
+    duration_min = serializers.IntegerField(
+        min_value=1, max_value=services.MAX_INTERVIEW_MINUTES, required=False
+    )
+    interviewer_name = serializers.CharField(source="interviewer.full_name", read_only=True)
+    candidate_name = serializers.CharField(source="application.candidate.full_name", read_only=True)
+    job = serializers.IntegerField(source="application.job_id", read_only=True)
+    job_title = serializers.CharField(source="application.job.title", read_only=True)
+
+    class Meta:
+        model = Interview
+        fields = [
+            "id",
+            "application",
+            "candidate_name",
+            "job",
+            "job_title",
+            "interviewer",
+            "interviewer_name",
+            "scheduled_at",
+            "duration_min",
+            "mode",
+            "location",
+            "status",
+            "feedback",
+            "rating",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "status",
+            "feedback",
+            "rating",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if isinstance(self.instance, Interview):  # update: the application cannot change
+            fields["application"].read_only = True
+        return fields
+
+
+class InterviewCompleteSerializer(serializers.Serializer):
+    feedback = serializers.CharField(allow_blank=True, required=False, max_length=5000, default="")
+    rating = serializers.IntegerField(min_value=1, max_value=5, required=False, allow_null=True)
+
+
+class InterviewBriefSerializer(serializers.ModelSerializer):
+    interviewer_name = serializers.CharField(source="interviewer.full_name", read_only=True)
+
+    class Meta:
+        model = Interview
+        fields = [
+            "id",
+            "interviewer",
+            "interviewer_name",
+            "scheduled_at",
+            "duration_min",
+            "mode",
+            "status",
+            "rating",
+        ]
+        read_only_fields = fields
+
+
+# --- offers (F05) ------------------------------------------------------------------------------------
+
+
+class OfferSerializer(TenantModelSerializer):
+    """HR creates a draft and may change salary / start_date while draft (D-20). Status and
+    dates change only through actions. `is_expired`: sent and past expires_at (D-21)."""
+
+    salary = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
+    is_expired = serializers.SerializerMethodField()
+    candidate_name = serializers.CharField(source="application.candidate.full_name", read_only=True)
+    job = serializers.IntegerField(source="application.job_id", read_only=True)
+    job_title = serializers.CharField(source="application.job.title", read_only=True)
+
+    class Meta:
+        model = Offer
+        fields = [
+            "id",
+            "application",
+            "candidate_name",
+            "job",
+            "job_title",
+            "salary",
+            "start_date",
+            "status",
+            "is_expired",
+            "approved_by",
+            "approved_at",
+            "sent_at",
+            "expires_at",
+            "responded_at",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "status",
+            "approved_by",
+            "approved_at",
+            "sent_at",
+            "expires_at",
+            "responded_at",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        # unique(application) is a business rule (offer_not_allowed, 409) checked by the service
+        # under a row lock, not DRF's 400 UniqueValidator; the DB constraint stays as a backstop.
+        extra_kwargs = {"application": {"validators": []}}
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if isinstance(self.instance, Offer):  # update: the application cannot change
+            fields["application"].read_only = True
+        return fields
+
+    def get_is_expired(self, offer) -> bool:
+        return services.is_expired(offer)
+
+
+class OfferLetterSerializer(serializers.Serializer):
+    offer_id = serializers.IntegerField()
+    status = serializers.CharField()
+    company_name = serializers.CharField()
+    candidate_name = serializers.CharField()
+    candidate_email = serializers.EmailField()
+    job_title = serializers.CharField()
+    department = serializers.CharField()
+    salary = serializers.DecimalField(max_digits=12, decimal_places=2)
+    currency = serializers.CharField()
+    start_date = serializers.DateField()
+    sent_at = serializers.DateTimeField(allow_null=True)
+    expires_at = serializers.DateTimeField(allow_null=True)
+
+
+class ApplicationDetailSerializer(ApplicationSerializer):
+    """Detail view: + scores, average_score, interviews, offer."""
+
+    scores = CandidateScoreSerializer(many=True, read_only=True)
+    interviews = InterviewBriefSerializer(many=True, read_only=True)
+    offer = serializers.SerializerMethodField()
+
+    class Meta(ApplicationSerializer.Meta):
+        fields = [*ApplicationSerializer.Meta.fields, "scores", "interviews", "offer"]
+        read_only_fields = fields
+
+    @extend_schema_field(OfferSerializer(allow_null=True))
+    def get_offer(self, application):
+        offer = Offer.objects.filter(application=application).first()
+        return OfferSerializer(offer, context=self.context).data if offer else None
 
 
 # --- public careers ----------------------------------------------------------------------------------

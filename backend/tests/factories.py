@@ -6,7 +6,17 @@ from django.utils import timezone
 
 from apps.accounts.models import Role, User
 from apps.organization.models import Company, Department
-from apps.recruitment.models import Application, ApplicationStatus, Candidate, Job, JobStatus
+from apps.recruitment.models import (
+    Application,
+    ApplicationStatus,
+    Candidate,
+    Interview,
+    InterviewStatus,
+    Job,
+    JobStatus,
+    Offer,
+    OfferStatus,
+)
 
 DEFAULT_PASSWORD = "Str0ng!Passw0rd"
 DEFAULT_COMPANY_SLUG = "acme-test"
@@ -93,3 +103,28 @@ class ApplicationFactory(factory.django.DjangoModelFactory):
     company = factory.SelfAttribute("job.company")
     candidate = factory.LazyAttribute(lambda o: CandidateFactory(company=o.company))
     status = ApplicationStatus.APPLIED
+
+
+class InterviewFactory(factory.django.DjangoModelFactory):
+    """A scheduled interview tomorrow; the interviewer is the job hiring manager by default."""
+
+    class Meta:
+        model = Interview
+
+    application = factory.SubFactory(ApplicationFactory, status=ApplicationStatus.INTERVIEW)
+    company = factory.SelfAttribute("application.company")
+    interviewer = factory.SelfAttribute("application.job.hiring_manager")
+    scheduled_at = factory.LazyFunction(lambda: timezone.now() + timedelta(days=1))
+    duration_min = 60
+    status = InterviewStatus.SCHEDULED
+
+
+class OfferFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Offer
+
+    application = factory.SubFactory(ApplicationFactory, status=ApplicationStatus.INTERVIEW)
+    company = factory.SelfAttribute("application.company")
+    salary = Decimal("1500.00")
+    start_date = factory.LazyFunction(lambda: timezone.localdate() + timedelta(days=30))
+    status = OfferStatus.DRAFT
