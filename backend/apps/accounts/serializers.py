@@ -42,3 +42,12 @@ class AuthTokenResponseSerializer(serializers.Serializer):
 
 class CsrfResponseSerializer(serializers.Serializer):
     csrf_token = serializers.CharField()
+
+
+class UserLookupSerializer(serializers.ModelSerializer):
+    """Minimal user data for pickers (interviewer, filters) — D-23."""
+
+    class Meta:
+        model = User
+        fields = ["id", "full_name", "role"]
+        read_only_fields = fields

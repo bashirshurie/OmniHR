@@ -31,6 +31,12 @@ export default function Topbar({ onOpenMenu, menuOpen }) {
         <MenuIcon />
       </button>
 
+      {user.company?.name && (
+        <p className="min-w-0 truncate text-sm font-semibold text-ink sm:text-base" title={user.company.name}>
+          {user.company.name}
+        </p>
+      )}
+
       <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
         <div className="min-w-0 text-right">
           <p className="max-w-[7rem] truncate text-sm font-medium text-ink sm:max-w-xs" title={user.full_name}>

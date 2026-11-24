@@ -3,6 +3,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User
+from apps.audit.models import AuditLog
 from apps.core.tenancy import TenantModelSerializer, TenantPrimaryKeyRelatedField
 
 from . import services
@@ -334,16 +335,51 @@ class OfferLetterSerializer(serializers.Serializer):
     expires_at = serializers.DateTimeField(allow_null=True)
 
 
+class StatusChangeSerializer(serializers.Serializer):
+    """One status change of an application, read from its AuditLog entry (D-25). No IP."""
+
+    at = serializers.DateTimeField(source="created_at")
+    from_status = serializers.SerializerMethodField()
+    to_status = serializers.SerializerMethodField()
+    actor_name = serializers.CharField(source="actor.full_name", default=None)
+    reason = serializers.SerializerMethodField()
+
+    def get_from_status(self, entry) -> str:
+        return entry.changes["status"][0]
+
+    def get_to_status(self, entry) -> str:
+        return entry.changes["status"][1]
+
+    def get_reason(self, entry) -> str:
+        return entry.changes.get("reason", "")
+
+
 class ApplicationDetailSerializer(ApplicationSerializer):
-    """Detail view: + scores, average_score, interviews, offer."""
+    """Detail view: + scores, average_score, interviews, offer, status_history (D-25)."""
 
     scores = CandidateScoreSerializer(many=True, read_only=True)
     interviews = InterviewBriefSerializer(many=True, read_only=True)
     offer = serializers.SerializerMethodField()
+    status_history = serializers.SerializerMethodField()
 
     class Meta(ApplicationSerializer.Meta):
-        fields = [*ApplicationSerializer.Meta.fields, "scores", "interviews", "offer"]
+        fields = [*ApplicationSerializer.Meta.fields, "scores", "interviews", "offer", "status_history"]
         read_only_fields = fields
+
+    @extend_schema_field(StatusChangeSerializer(many=True))
+    def get_status_history(self, application):
+        """Status transitions of this application, oldest first (transition() logs `status: [from, to]`)."""
+        entries = (
+            AuditLog.objects.filter(
+                company_id=application.company_id,
+                entity="Application",
+                entity_id=str(application.pk),
+                changes__has_key="status",
+            )
+            .select_related("actor")
+            .order_by("created_at", "id")
+        )
+        return StatusChangeSerializer(entries, many=True).data
 
     @extend_schema_field(OfferSerializer(allow_null=True))
     def get_offer(self, application):

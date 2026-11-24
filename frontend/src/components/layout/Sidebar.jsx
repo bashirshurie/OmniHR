@@ -54,7 +54,7 @@ export default function Sidebar({ onClose }) {
                 <li key={item.to}>
                   {item.external ? (
                     <a
-                      href={item.to}
+                      href={item.to === '/careers' && user.company?.slug ? `/careers/${user.company.slug}` : item.to}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cx(itemBase, 'text-white/80 hover:bg-white/5 hover:text-white')}

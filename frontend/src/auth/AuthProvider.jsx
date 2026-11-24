@@ -51,11 +51,18 @@ export function AuthProvider({ children }) {
     let active = true;
     bootstrapSession()
       .then((user) => active && setState({ status: 'authenticated', user }))
-      .catch(() => active && clearSession());
+      .catch(() => {
+        // No session yet, so the cache holds no user data. Do NOT queryClient.clear() here: it would
+        // silently cancel queries already in flight (e.g. the public Careers jobs list), leaving
+        // them stuck in the loading state until something else re-renders the page.
+        if (!active) return;
+        setAccessToken(null);
+        setState({ status: 'anonymous', user: null });
+      });
     return () => {
       active = false;
     };
-  }, [clearSession]);
+  }, []);
 
   const login = useCallback(
     async (email, password) => {

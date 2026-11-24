@@ -28,10 +28,12 @@ class JobFilter(django_filters.FilterSet):
 class ApplicationFilter(django_filters.FilterSet):
     status = django_filters.MultipleChoiceFilter(choices=ApplicationStatus.choices)
     job = django_filters.NumberFilter(field_name="job_id")
+    # Business date (Africa/Nairobi), inclusive — D-23.
+    created_from = django_filters.DateFilter(field_name="created_at", lookup_expr="date__gte")
 
     class Meta:
         model = Application
-        fields = ["status", "job"]
+        fields = ["status", "job", "created_from"]
 
 
 class PublicJobFilter(django_filters.FilterSet):

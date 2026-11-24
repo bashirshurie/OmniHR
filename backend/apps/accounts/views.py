@@ -1,20 +1,25 @@
 from django.middleware.csrf import get_token, rotate_token
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import status
+from rest_framework import status, viewsets
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.tenancy import TenantScopedViewSetMixin
 from apps.core.utils import client_ip
 
 from . import services
 from .cookies import clear_refresh_cookie, enforce_csrf, get_refresh_cookie, set_refresh_cookie
+from .filters import UserLookupFilter
+from .models import User
+from .permissions import IsHROrHiringManager
 from .serializers import (
     AuthTokenResponseSerializer,
     ChangePasswordSerializer,
     CsrfResponseSerializer,
     LoginSerializer,
     MeSerializer,
+    UserLookupSerializer,
 )
 from .throttles import LoginRateThrottle
 
@@ -152,3 +157,17 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(MeSerializer(request.user).data)
+
+
+@extend_schema(tags=["users"])
+class UserLookupViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """D-23: active users of the caller's company for pickers (interviewer, filters).
+    HR Admin and Hiring Manager only; other roles → 403. Another company's user → 404."""
+
+    queryset = User.objects.filter(is_active=True)
+    serializer_class = UserLookupSerializer
+    permission_classes = [IsHROrHiringManager]
+    filterset_class = UserLookupFilter
+    search_fields = ["full_name"]
+    ordering_fields = ["full_name"]
+    ordering = ["full_name", "id"]

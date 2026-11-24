@@ -39,6 +39,8 @@ export const api = axios.create({
   baseURL: '/api/v1/',
   withCredentials: true,
   headers: { Accept: 'application/json' },
+  // Repeated keys for arrays (?role=A&role=B), the form django-filter expects — not role[]=A.
+  paramsSerializer: { indexes: null },
 });
 
 api.interceptors.request.use((config) => {

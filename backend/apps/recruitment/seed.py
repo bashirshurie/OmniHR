@@ -88,6 +88,9 @@ OMNI_INTERVIEWS = [
     (10, "backend", "manager", 2, 10, InterviewStatus.SCHEDULED, None),
     (17, "support", "manager2", 3, 14, InterviewStatus.SCHEDULED, None),
 ]
+# D-26 demo: a scheduled interview that started 1 hour before the (first) seed run, so it can be
+# completed right away. (candidate index, job key, interviewer key); the application is in `interview`.
+OMNI_STARTED_INTERVIEW = (11, "backend", "manager")
 
 # F05: (candidate index, job key, salary, status). The sent offer's application becomes offered.
 OMNI_OFFERS = [
@@ -243,6 +246,23 @@ def _seed_pipeline(company, users: dict) -> dict:
         counts["interviews"] += created
 
     now = timezone.now()
+    # Created directly (bypassing the future-time check of scheduling); the time is set only on
+    # creation, so re-running the seed keeps it (idempotent).
+    index, job_key, interviewer = OMNI_STARTED_INTERVIEW
+    _, created = Interview.objects.get_or_create(
+        company=company,
+        application=_application(company, index, job_key),
+        interviewer=users[interviewer],
+        defaults={
+            "scheduled_at": now - timedelta(hours=1),
+            "duration_min": 45,
+            "mode": InterviewMode.VIDEO,
+            "location": "Video call (link sent by email)",
+            "status": InterviewStatus.SCHEDULED,
+            "created_by": users["hr"],
+        },
+    )
+    counts["interviews"] += created
     for index, job_key, salary, status in OMNI_OFFERS:
         application = _application(company, index, job_key)
         sent = status == OfferStatus.SENT

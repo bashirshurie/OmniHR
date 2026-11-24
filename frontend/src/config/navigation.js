@@ -18,14 +18,14 @@ export const NAV_GROUPS = [
   {
     label: 'ATS',
     items: [
-      { label: 'Requisitions', to: '/ats/requisitions', roles: [HR, HM], slice: 'S1' },
-      { label: 'Pipeline', to: '/ats/pipeline', roles: [HR, HM], slice: 'S1' },
-      { label: 'Offers', to: '/ats/offers', roles: [HR, HM], slice: 'S1' },
+      { label: 'Requisitions', to: '/ats/requisitions', roles: [HR, HM] },
+      { label: 'Pipeline', to: '/ats/pipeline', roles: [HR, HM] },
+      { label: 'Offers', to: '/ats/offers', roles: [HR, HM] },
     ],
   },
   {
     label: 'Interview board',
-    items: [{ label: 'Interview board', to: '/interviews', roles: [HR, HM], slice: 'S1' }],
+    items: [{ label: 'Interview board', to: '/interviews', roles: [HR, HM] }],
   },
   {
     label: 'Self-service',

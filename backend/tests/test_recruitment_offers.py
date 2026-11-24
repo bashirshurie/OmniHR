@@ -16,6 +16,7 @@ from apps.recruitment import services
 from apps.recruitment.models import (
     Application,
     ApplicationStatus,
+    Interview,
     InterviewStatus,
     JobStatus,
     Offer,
@@ -477,6 +478,12 @@ def test_workflow_job_to_hired_through_the_api(auth_client):
     )
     assert interview.status_code == 201, interview.content
     assert hr.get(f"/api/v1/applications/{app_id}/").data["status"] == "interview"
+    early = hm.post(
+        f"/api/v1/interviews/{interview.data['id']}/complete/", {"feedback": "x", "rating": 5}, format="json"
+    )
+    assert early.data["error"]["code"] == "interview_not_started"  # D-26
+    # The interview time arrives (scheduling only accepts future times, so move it in the DB).
+    Interview.objects.filter(pk=interview.data["id"]).update(scheduled_at=timezone.now() - timedelta(minutes=5))
     done = hm.post(
         f"/api/v1/interviews/{interview.data['id']}/complete/",
         {"feedback": "Excellent", "rating": 5},

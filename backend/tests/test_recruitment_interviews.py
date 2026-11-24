@@ -323,7 +323,7 @@ def test_interview_filters(hr):
 
 def test_complete_requires_feedback_and_rating(hr):
     client, _ = hr
-    interview = InterviewFactory()
+    interview = InterviewFactory(scheduled_at=in_hours(-1))
     url = f"{INTERVIEWS}{interview.pk}/complete/"
     res = client.post(url, {}, format="json")
     assert res.status_code == 400
@@ -340,7 +340,7 @@ def test_complete_requires_feedback_and_rating(hr):
 
 def test_interviewer_who_is_not_job_owner_can_complete_but_not_cancel_or_edit(hm):
     client, user = hm
-    interview = InterviewFactory(interviewer=user)
+    interview = InterviewFactory(interviewer=user, scheduled_at=in_hours(-1))
     assert client.post(f"{INTERVIEWS}{interview.pk}/cancel/").status_code == 403
     assert client.patch(f"{INTERVIEWS}{interview.pk}/", {"location": "x"}, format="json").status_code == 403
     assert client.delete(f"{INTERVIEWS}{interview.pk}/").status_code == 403
@@ -350,11 +350,50 @@ def test_interviewer_who_is_not_job_owner_can_complete_but_not_cancel_or_edit(hm
 
 def test_cancel_and_no_show(hr):
     client, _ = hr
-    first, second = InterviewFactory(), InterviewFactory()
+    first, second = InterviewFactory(), InterviewFactory(scheduled_at=in_hours(-1))
     assert client.post(f"{INTERVIEWS}{first.pk}/cancel/").data["status"] == "cancelled"
     assert client.post(f"{INTERVIEWS}{second.pk}/no_show/").data["status"] == "no_show"
     res = client.post(f"{INTERVIEWS}{first.pk}/no_show/")
     assert res.status_code == 409
+    assert res.data["error"]["code"] == "invalid_transition"  # cancelled, not "not started"
+
+
+# --- D-26: complete / no_show only once the interview has started ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "action, body",
+    [("complete", {"feedback": "Good fit", "rating": 4}), ("no_show", {})],
+)
+def test_D26_complete_and_no_show_before_start_are_409(hr, action, body):
+    client, _ = hr
+    interview = InterviewFactory(scheduled_at=in_hours(2))
+    res = client.post(f"{INTERVIEWS}{interview.pk}/{action}/", body, format="json")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "interview_not_started"
+    interview.refresh_from_db()
+    assert interview.status == InterviewStatus.SCHEDULED
+    assert not AuditLog.objects.filter(entity="Interview", entity_id=str(interview.pk)).exists()
+
+
+@pytest.mark.parametrize(
+    "action, body, status",
+    [("complete", {"feedback": "Good fit", "rating": 4}, "completed"), ("no_show", {}, "no_show")],
+)
+def test_D26_complete_and_no_show_after_start_are_ok(hr, action, body, status):
+    client, _ = hr
+    interview = InterviewFactory(scheduled_at=in_hours(-1))
+    res = client.post(f"{INTERVIEWS}{interview.pk}/{action}/", body, format="json")
+    assert res.status_code == 200, res.content
+    assert res.data["status"] == status
+
+
+def test_D26_cancel_before_start_is_ok(hr):
+    client, _ = hr
+    interview = InterviewFactory(scheduled_at=in_hours(2))
+    res = client.post(f"{INTERVIEWS}{interview.pk}/cancel/")
+    assert res.status_code == 200
+    assert res.data["status"] == "cancelled"
 
 
 def test_reschedule_checks_time_and_overlap(hr):

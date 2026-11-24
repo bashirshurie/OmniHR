@@ -630,10 +630,25 @@ def delete_interview(*, interview: Interview, actor, ip=None) -> None:
         )
 
 
+def _move_started_interview(interview: Interview, to: str, actor, ip, **kw) -> Interview:
+    """D-26: complete / no_show only once the interview has started (now ≥ scheduled_at).
+    Checked on the locked row; a non-scheduled interview falls through to invalid_transition."""
+    with transaction.atomic():
+        locked = Interview.objects.select_for_update().get(pk=interview.pk)
+        if locked.status == InterviewStatus.SCHEDULED and timezone.now() < locked.scheduled_at:
+            local = timezone.localtime(locked.scheduled_at)
+            raise BusinessRuleError(
+                "interview_not_started",
+                f"This interview starts at {local:%d %b %Y %H:%M} (EAT); "
+                "it can be completed or marked as no-show only from then.",
+            )
+        return _move(interview, to, actor, INTERVIEW_TRANSITIONS, ip, **kw)
+
+
 def complete_interview(
     *, interview: Interview, actor, feedback: str, rating: int | None, ip=None
 ) -> Interview:
-    """scheduled → completed with feedback (required) and rating 1–5."""
+    """scheduled → completed with feedback (required) and rating 1–5; not before the start (D-26)."""
     feedback = (feedback or "").strip()
     errors = {}
     if not feedback:
@@ -642,11 +657,10 @@ def complete_interview(
         errors["rating"] = ["Rating must be between 1 and 5."]
     if errors:
         raise ValidationError(errors)
-    return _move(
+    return _move_started_interview(
         interview,
         InterviewStatus.COMPLETED,
         actor,
-        INTERVIEW_TRANSITIONS,
         ip,
         action="interview.completed",
         extra_changes={"rating": rating},
@@ -661,9 +675,8 @@ def cancel_interview(*, interview: Interview, actor, ip=None) -> Interview:
 
 
 def no_show_interview(*, interview: Interview, actor, ip=None) -> Interview:
-    return _move(
-        interview, InterviewStatus.NO_SHOW, actor, INTERVIEW_TRANSITIONS, ip, action="interview.no_show"
-    )
+    """Not before the start (D-26)."""
+    return _move_started_interview(interview, InterviewStatus.NO_SHOW, actor, ip, action="interview.no_show")
 
 
 # --- offers (F05, BR-09…BR-13) -----------------------------------------------------------------------

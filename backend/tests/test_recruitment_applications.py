@@ -306,6 +306,31 @@ def test_transition_rules(auth_client):
     assert entry.changes["reason"] == "Not a fit"
 
 
+def test_detail_status_history_lists_transitions_from_audit_log(auth_client):
+    """D-25: screening / rejected / withdrawn changes appear on the detail, oldest first, no IP."""
+    client, hr = auth_client(Role.HR_ADMIN)
+    rejected = ApplicationFactory()
+    url = f"{APPLICATIONS}{rejected.pk}/"
+    assert client.get(url).data["status_history"] == []
+
+    client.post(f"{url}transition/", {"to": "screening"}, format="json")
+    client.post(f"{url}transition/", {"to": "rejected", "reason": "Not a fit"}, format="json")
+    history = client.get(url).data["status_history"]
+    assert [(h["from_status"], h["to_status"], h["reason"]) for h in history] == [
+        ("applied", "screening", ""),
+        ("screening", "rejected", "Not a fit"),
+    ]
+    assert history[0]["actor_name"] == hr.full_name
+    assert set(history[0]) == {"at", "from_status", "to_status", "actor_name", "reason"}
+
+    # The owner HM sees the history too (audit-logs/ itself stays HR-only).
+    hm_client, manager = auth_client(Role.HIRING_MANAGER)
+    withdrawn = ApplicationFactory(job=JobFactory(company=manager.company, hiring_manager=manager))
+    hm_client.post(f"{APPLICATIONS}{withdrawn.pk}/transition/", {"to": "withdrawn"}, format="json")
+    history = hm_client.get(f"{APPLICATIONS}{withdrawn.pk}/").data["status_history"]
+    assert [(h["to_status"], h["actor_name"]) for h in history] == [("withdrawn", manager.full_name)]
+
+
 # --- BR-33 ownership: manager vs manager2 ---------------------------------------------------------------
 
 

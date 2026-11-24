@@ -4,6 +4,7 @@ import pytest
 from django.core.management import call_command
 from django.db import models
 from django.db.utils import OperationalError
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
@@ -213,6 +214,13 @@ def test_seed_demo_recruitment_data_is_idempotent(capsys):
     for application in omni_apps:
         with application.cv_file.open("rb") as handle:
             assert handle.read(5) == b"%PDF-"
+
+    # D-26 demo interview: scheduled, already started, on an application in `interview`; created once.
+    from apps.recruitment.models import Interview
+
+    started = Interview.objects.filter(company=omni, status="scheduled", scheduled_at__lte=timezone.now())
+    assert started.count() == 1
+    assert started.get().application.status == "interview"
 
     assert Job.objects.filter(company=horizon, status="open").count() == 1
     assert Application.objects.filter(company=horizon).count() == 2
