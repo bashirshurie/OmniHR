@@ -3,6 +3,7 @@
 import os
 import re
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import environ
@@ -57,6 +58,7 @@ INSTALLED_APPS = [
     "apps.employees",
     "apps.leave",
     "apps.attendance",
+    "apps.payroll",
 ]
 
 MIDDLEWARE = [
@@ -147,6 +149,14 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Business calendar (A-03, D-08 Approved): Saturday–Thursday, Friday is the weekend.
 WORK_WEEK = env.list("WORK_WEEK", default=["SAT", "SUN", "MON", "TUE", "WED", "THU"])
 WORK_DAY_HOURS = 8  # every working day (no half-days, Known limitations)
+
+# Payroll (A-04: simulated). Flat tax on gross, SPEC §6; a fraction, e.g. 0.05 = 5 %.
+try:
+    PAYROLL_TAX_RATE = Decimal(env("PAYROLL_TAX_RATE", default="0.05"))
+except InvalidOperation as exc:
+    raise ImproperlyConfigured("PAYROLL_TAX_RATE must be a number such as 0.05.") from exc
+if not (0 <= PAYROLL_TAX_RATE < 1):
+    raise ImproperlyConfigured(f"PAYROLL_TAX_RATE must be in [0, 1), got {PAYROLL_TAX_RATE}.")
 
 # --- DRF -------------------------------------------------------------------
 # BR-34: login attempts per client IP. Production keeps the default; local dev may raise it in .env.

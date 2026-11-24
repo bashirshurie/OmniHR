@@ -15,6 +15,7 @@ from apps.employees.models import Employee
 from apps.attendance.seed import seed_attendance
 from apps.employees.seed import seed_employees
 from apps.leave.seed import seed_leave, seed_leave_settings
+from apps.payroll.seed import seed_payroll
 from apps.recruitment.seed import seed_recruitment
 
 DEMO_PASSWORD = "Demo@12345"
@@ -132,6 +133,21 @@ class Command(BaseCommand):
             f"{'(all)':<18} backfilled balances={leave_summary['balances']} "
             f"new leave requests={leave_summary['requests']} new attendance records={attendance_created}"
         )
+
+        # After attendance and leave: November's draft reads their overtime and unpaid days.
+        payroll_summary = seed_payroll(
+            omniteckno=companies["omniteckno"],
+            horizon=companies["horizon"],
+            users={
+                "payroll": users["payroll@omnihr.demo"],
+                "hr": users["hr@omnihr.demo"],
+                "horizon_hr": users["hr@horizon.demo"],
+            },
+        )
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Payroll (fictional, simulated):"))
+        for label, (period_status, created) in payroll_summary.items():
+            self.stdout.write(f"{label:<20} status={period_status:<10} {'created' if created else 'exists'}")
 
         employees = {
             e.user_id: e for e in Employee.objects.filter(user__in=users.values())

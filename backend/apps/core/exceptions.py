@@ -4,6 +4,7 @@
 """
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.db import DatabaseError
 from django.http import Http404
 from rest_framework import exceptions, status
 from rest_framework.views import exception_handler as drf_exception_handler
@@ -47,7 +48,28 @@ def _code_and_message(exc: exceptions.APIException) -> tuple[str, str]:
     return _CODE_ALIASES.get(code, code), message
 
 
+# Business-rule errors raised by PostgreSQL triggers (RAISE EXCEPTION '<code>: ...'), the last line
+# of defence behind the service and model checks. Any other database error stays a 500.
+DB_RULE_CODES = {
+    "payroll_locked": "This payroll period is approved and locked; it cannot be changed.",
+    "company_mismatch": "The records involved belong to different companies.",
+}
+
+
+def business_rule_from_db_error(exc) -> "BusinessRuleError | None":
+    if not isinstance(exc, DatabaseError):
+        return None
+    text = str(exc)
+    for code, message in DB_RULE_CODES.items():
+        if text.lstrip().startswith(f"{code}:"):
+            return BusinessRuleError(code, message)
+    return None
+
+
 def exception_handler(exc, context):
+    db_rule = business_rule_from_db_error(exc)
+    if db_rule is not None:
+        exc = db_rule
     if isinstance(exc, Http404):
         exc = exceptions.NotFound()
     elif isinstance(exc, DjangoPermissionDenied):

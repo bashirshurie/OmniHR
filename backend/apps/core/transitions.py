@@ -20,11 +20,14 @@ def transition(
     ip: str | None = None,
     action: str | None = None,
     extra_changes: dict | None = None,
+    set_fields: dict | None = None,
 ):
     """Move `obj` to `to_status` if `allowed_map[current]` allows it.
 
     The row is re-read with SELECT ... FOR UPDATE so two concurrent transitions cannot both pass
     the check. Raises BusinessRuleError("invalid_transition", ..., 409) otherwise.
+    `set_fields` ({field: value}) are written in the same save as the status (e.g. approved_at,
+    approved_by), so a guard that refuses writes after the new status never sees a second save.
     Returns the saved instance; `obj` is updated in place as well.
     """
     model = type(obj)
@@ -42,6 +45,9 @@ def transition(
 
         setattr(locked, field, to_status)
         update_fields = [field]
+        for name, value in (set_fields or {}).items():
+            setattr(locked, name, value)
+            update_fields.append(name)
         if any(f.name == "updated_at" for f in model._meta.concrete_fields):
             update_fields.append("updated_at")
         locked.save(update_fields=update_fields)
