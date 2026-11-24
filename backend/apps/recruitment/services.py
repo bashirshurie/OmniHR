@@ -14,6 +14,8 @@ from apps.accounts.models import Role, User
 from apps.audit.services import log_action
 from apps.core.exceptions import BusinessRuleError
 from apps.core.transitions import transition
+from apps.employees.models import Employee
+from apps.employees.services import create_employee
 
 from .models import (
     APPLICATION_TRANSITIONS,
@@ -870,13 +872,17 @@ def expire_due_offers(*, now=None, actor=None) -> int:
 class AcceptResult:
     offer: Offer
     application: Application
-    employee: object | None = None  # S2: the Employee created by on_offer_accepted
+    employee: object | None = None  # the Employee created by on_offer_accepted (S2)
+    # Only on the FIRST successful accept; an idempotent repeat returns None (BR-11, BR-36).
+    temp_password: str | None = None
 
 
-def _accept_result(offer: Offer) -> AcceptResult:
-    # S2 adds Employee.offer (1:1); until then the reverse accessor does not exist → None.
+def _accept_result(offer: Offer, temp_password: str | None = None) -> AcceptResult:
     return AcceptResult(
-        offer=offer, application=offer.application, employee=getattr(offer, "employee", None)
+        offer=offer,
+        application=offer.application,
+        employee=getattr(offer, "employee", None),  # reverse 1:1; missing → None
+        temp_password=temp_password,
     )
 
 
@@ -893,6 +899,7 @@ def accept_offer(offer_id: int, actor, ip=None) -> AcceptResult:
       then on_offer_accepted(offer, actor) in the SAME transaction; an exception there rolls
       back the whole acceptance.
     """
+    temp_password = None
     with transaction.atomic():
         offer = (
             Offer.objects.select_for_update().select_related("application__job").get(pk=offer_id)
@@ -921,26 +928,44 @@ def accept_offer(offer_id: int, actor, ip=None) -> AcceptResult:
                 extra_changes={"offer": offer.pk},
             )
             close_job_if_filled(offer.application.job, actor, ip)
-            on_offer_accepted(offer, actor)
+            _employee, temp_password = on_offer_accepted(offer, actor)
     # Raised outside the atomic block so that the `expired` status stays committed.
     if expired:
         raise _offer_expired_error(offer)
-    return _accept_result(offer)
+    return _accept_result(offer, temp_password)
 
 
-def on_offer_accepted(offer: Offer, actor) -> None:
-    """Extension point, called by accept_offer inside its transaction.
-
-    S1: no-op (audit only). S2 will create User + Employee + onboarding tasks + leave balances
-    here (BR-14). Any exception must roll back the whole acceptance."""
+def on_offer_accepted(offer: Offer, actor):
+    """Workflow step 5 (BR-14), called by accept_offer inside its transaction: User (EMPLOYEE,
+    temporary password, must_change_password) + Employee (`onboarding`) + onboarding tasks via
+    employees.create_employee. email_in_use (409) or any other exception rolls back the whole
+    acceptance. Returns (employee, temp_password)."""
+    application = offer.application
+    job = application.job
+    candidate = application.candidate
+    manager = Employee.objects.filter(company_id=offer.company_id, user_id=job.hiring_manager_id).first()
+    employee, temp_password = create_employee(
+        offer.company,
+        full_name=candidate.full_name,
+        email=candidate.email,
+        role=Role.EMPLOYEE,
+        department=job.department,
+        job_title=job.title,
+        manager=manager,
+        hire_date=offer.start_date,
+        base_salary=offer.salary,  # both monthly (D-24)
+        offer=offer,
+        actor=actor,
+    )
     log_action(
         actor=actor,
         action="offer.on_accepted",
         entity="Offer",
         entity_id=offer.pk,
-        changes={"application": offer.application_id, "hook": "noop (S1)"},
+        changes={"application": application.pk, "employee": employee.pk},
         company_id=offer.company_id,
     )
+    return employee, temp_password
 
 
 def decline_offer(*, offer: Offer, actor, ip=None) -> Offer:

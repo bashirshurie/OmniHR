@@ -128,16 +128,20 @@ def test_seed_demo_is_idempotent(capsys):
     call_command("seed_demo")
     call_command("seed_demo")
 
-    assert User.objects.count() == 6
+    assert User.objects.count() == 12  # S2: + 5 Omni employees + 1 Horizon employee
     assert Company.objects.count() == 2
     omni = Company.objects.get(slug="omniteckno")
     horizon = Company.objects.get(slug="horizon")
     assert (omni.name, horizon.name) == ("OmniTeckno", "Horizon Logistics")
     assert sorted(omni.users.values_list("role", flat=True)) == sorted(
-        [*Role.values, Role.HIRING_MANAGER]  # manager + manager2 (ownership isolation demo)
+        # manager + manager2 (ownership isolation demo); S2 adds 5 employees
+        [*Role.values, Role.HIRING_MANAGER, *[Role.EMPLOYEE] * 5]
     )
     assert omni.users.filter(email="manager2@omnihr.demo", role=Role.HIRING_MANAGER).exists()
-    assert list(horizon.users.values_list("email", "role")) == [("hr@horizon.demo", Role.HR_ADMIN)]
+    assert sorted(horizon.users.values_list("email", "role")) == [
+        ("employee@horizon.demo", Role.EMPLOYEE),
+        ("hr@horizon.demo", Role.HR_ADMIN),
+    ]
     out = capsys.readouterr().out
     assert "Demo@12345" in out and "hr@omnihr.demo" in out and "hr@horizon.demo" in out
 
@@ -171,7 +175,7 @@ def test_seed_demo_keeps_existing_passwords_by_default(capsys):
     call_command("seed_demo")
     out = capsys.readouterr().out
     states = _seed_states(out)
-    assert len(states) == 6 and set(states.values()) == {"exists"}
+    assert len(states) == 12 and set(states.values()) == {"exists"}
     assert "Demo@12345" not in out  # nothing was set, so no password is printed
     hr.refresh_from_db()
     assert hr.check_password("My-Own#Pass-2026")
@@ -186,7 +190,7 @@ def test_seed_demo_reset_passwords_flag(capsys):
 
     call_command("seed_demo", "--reset-passwords")
     states = _seed_states(capsys.readouterr().out)
-    assert len(states) == 6 and set(states.values()) == {"password reset"}
+    assert len(states) == 12 and set(states.values()) == {"password reset"}
     for user in User.objects.all():
         assert user.check_password("Demo@12345")
 
@@ -200,7 +204,7 @@ def test_seed_demo_recruitment_data_is_idempotent(capsys):
     omni = Company.objects.get(slug="omniteckno")
     horizon = Company.objects.get(slug="horizon")
 
-    assert Department.objects.filter(company=omni).count() == 3
+    assert Department.objects.filter(company=omni).count() == 4  # S2 adds Management
     jobs = Job.objects.filter(company=omni)
     assert sorted(jobs.values_list("status", flat=True)) == sorted(
         ["open", "open", "pending_approval", "draft", "closed", "rejected"]

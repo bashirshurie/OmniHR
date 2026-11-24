@@ -320,6 +320,24 @@ class OfferSerializer(TenantModelSerializer):
         return services.is_expired(offer)
 
 
+
+
+class AcceptedEmployeeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    employee_no = serializers.CharField()
+
+
+class OfferAcceptResponseSerializer(OfferSerializer):
+    """accept response: the offer + the employee created from it (BR-14). `temp_password` is
+    present only on the first successful accept (null on an idempotent repeat, BR-11/BR-36)."""
+
+    employee = AcceptedEmployeeSerializer(allow_null=True, read_only=True)
+    temp_password = serializers.CharField(allow_null=True, read_only=True)
+
+    class Meta(OfferSerializer.Meta):
+        fields = [*OfferSerializer.Meta.fields, "employee", "temp_password"]
+        read_only_fields = fields
+
 class OfferLetterSerializer(serializers.Serializer):
     offer_id = serializers.IntegerField()
     status = serializers.CharField()

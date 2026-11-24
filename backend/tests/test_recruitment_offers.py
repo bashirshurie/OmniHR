@@ -250,7 +250,9 @@ def test_T11_second_accept_returns_same_result_without_side_effects(hr):
 
     second = client.post(offer_url(offer, "accept"))
     assert second.status_code == 200
-    assert second.data == first.data
+    assert first.data["temp_password"] and second.data["temp_password"] is None  # once only (S2)
+    strip = lambda data: {k: v for k, v in data.items() if k != "temp_password"}  # noqa: E731
+    assert strip(second.data) == strip(first.data)
     assert AuditLog.objects.count() == audit_count  # nothing written the second time
     assert Application.objects.filter(status=ApplicationStatus.HIRED).count() == 1
 
@@ -260,9 +262,13 @@ def test_accept_result_contract(hr):
     offer = sent_offer()
     result = services.accept_offer(offer.pk, user)
     assert isinstance(result, services.AcceptResult)
-    assert (result.offer.pk, result.application.pk, result.employee) == (offer.pk, offer.application_id, None)
+    assert (result.offer.pk, result.application.pk) == (offer.pk, offer.application_id)
+    assert result.employee.offer_id == offer.pk and result.temp_password  # S2 (BR-14)
     again = services.accept_offer(offer.pk, user)
-    assert (again.offer.pk, again.application.pk, again.employee) == (offer.pk, offer.application_id, None)
+    assert (again.offer.pk, again.application.pk, again.employee) == (
+        offer.pk, offer.application_id, result.employee
+    )
+    assert again.temp_password is None
 
 
 def test_accept_rolls_back_everything_when_on_offer_accepted_fails(hr, monkeypatch):

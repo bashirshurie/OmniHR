@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.audit",
     "apps.recruitment",
+    "apps.employees",
 ]
 
 MIDDLEWARE = [
@@ -185,6 +186,8 @@ SPECTACULAR_SETTINGS = {
         "ApplicationStatusEnum": "apps.recruitment.models.ApplicationStatus",
         "InterviewStatusEnum": "apps.recruitment.models.InterviewStatus",
         "OfferStatusEnum": "apps.recruitment.models.OfferStatus",
+        "EmployeeStatusEnum": "apps.employees.models.EmployeeStatus",
+        "OwnerRoleEnum": "apps.employees.models.OwnerRole",
     },
 }
 

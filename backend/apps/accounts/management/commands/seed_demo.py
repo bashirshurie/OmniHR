@@ -11,6 +11,8 @@ from django.db import transaction
 
 from apps.accounts.models import Role, User
 from apps.organization.models import Company
+from apps.employees.models import Employee
+from apps.employees.seed import seed_employees
 from apps.recruitment.seed import seed_recruitment
 
 DEMO_PASSWORD = "Demo@12345"
@@ -27,7 +29,14 @@ DEMO_USERS = [
     ("omniteckno", "manager2@omnihr.demo", "Mercy Achieng", Role.HIRING_MANAGER),
     ("omniteckno", "employee@omnihr.demo", "Faith Njeri", Role.EMPLOYEE),
     ("omniteckno", "payroll@omnihr.demo", "Hassan Abdi", Role.PAYROLL_OFFICER),
+    # S2: extra employees (D-12: every demo user is also an Employee)
+    ("omniteckno", "brian@omnihr.demo", "Brian Kiprop", Role.EMPLOYEE),
+    ("omniteckno", "zainab@omnihr.demo", "Zainab Hussein", Role.EMPLOYEE),
+    ("omniteckno", "peter@omnihr.demo", "Peter Wekesa", Role.EMPLOYEE),
+    ("omniteckno", "amani@omnihr.demo", "Amani Juma", Role.EMPLOYEE),
+    ("omniteckno", "lucy@omnihr.demo", "Lucy Chebet", Role.EMPLOYEE),
     ("horizon", "hr@horizon.demo", "Grace Mutua", Role.HR_ADMIN),
+    ("horizon", "employee@horizon.demo", "Juma Omondi", Role.EMPLOYEE),
 ]
 
 
@@ -72,13 +81,6 @@ class Command(BaseCommand):
                 state, password = "exists", "(unchanged)"
             rows.append((companies[slug].name, role.label, email, password, state))
 
-        self.stdout.write(self.style.SUCCESS("Demo users ready (fictional data):"))
-        header = f"{'Company':<18} {'Role':<16} {'Email':<24} {'Password':<12} Status"
-        self.stdout.write(header)
-        self.stdout.write("-" * len(header))
-        for company, role_label, email, password, state in rows:
-            self.stdout.write(f"{company:<18} {role_label:<16} {email:<24} {password:<12} {state}")
-
         summary = seed_recruitment(
             omniteckno=companies["omniteckno"],
             horizon=companies["horizon"],
@@ -97,4 +99,34 @@ class Command(BaseCommand):
                 f"candidates={counts['candidates']} applications={counts['applications']} "
                 f"(new: {counts['applications_created']}) new scores={counts['scores']} "
                 f"interviews={counts['interviews']} offers={counts['offers']}"
+            )
+
+        employee_summary = seed_employees(
+            omniteckno=companies["omniteckno"],
+            horizon=companies["horizon"],
+            users={"hr": users["hr@omnihr.demo"], "horizon_hr": users["hr@horizon.demo"]},
+        )
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Employees (fictional):"))
+        for company, counts in employee_summary.items():
+            self.stdout.write(f"{company:<18} employees={counts['employees']} (new: {counts['created']})")
+
+        employees = {
+            e.user_id: e for e in Employee.objects.filter(user__in=users.values())
+        }
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS("Demo users ready (fictional data):"))
+        header = (
+            f"{'Company':<18} {'Role':<16} {'Email':<24} {'Password':<12} "
+            f"{'Employee':<9} {'Status':<11} User"
+        )
+        self.stdout.write(header)
+        self.stdout.write("-" * len(header))
+        for company, role_label, email, password, state in rows:
+            employee = employees.get(users[email].pk)
+            number = employee.employee_no if employee else "-"
+            emp_status = employee.status if employee else "-"
+            self.stdout.write(
+                f"{company:<18} {role_label:<16} {email:<24} {password:<12} "
+                f"{number:<9} {emp_status:<11} {state}"
             )

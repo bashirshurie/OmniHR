@@ -30,6 +30,7 @@ from .serializers import (
     InterviewCompleteSerializer,
     InterviewSerializer,
     JobSerializer,
+    OfferAcceptResponseSerializer,
     OfferLetterSerializer,
     OfferSerializer,
     PublicApplicationResultSerializer,
@@ -456,15 +457,25 @@ class OfferViewSet(
     @extend_schema(
         request=None,
         responses={
-            200: OfferSerializer,
-            409: OpenApiResponse(description="invalid_transition / offer_expired"),
+            200: OfferAcceptResponseSerializer,
+            409: OpenApiResponse(description="invalid_transition / offer_expired / email_in_use"),
         },
     )
     @action(detail=True, methods=["post"])
     def accept(self, request, pk=None):
-        """sent → accepted; application → hired; the job closes when filled. Idempotent."""
+        """sent → accepted; application → hired; the job closes when filled; the employee is
+        created (BR-14). Idempotent: a repeat returns the same employee and temp_password null."""
         result = services.accept_offer(self.get_object().pk, request.user, ip=client_ip(request))
-        return self._respond(result.offer)
+        fresh = self.get_queryset().get(pk=result.offer.pk)
+        employee = result.employee
+        body = {
+            **self.get_serializer(fresh).data,
+            "employee": (
+                {"id": employee.pk, "employee_no": employee.employee_no} if employee else None
+            ),
+            "temp_password": result.temp_password,
+        }
+        return Response(body)
 
     @extend_schema(
         request=None,

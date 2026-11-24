@@ -14,11 +14,17 @@ class CompanySummarySerializer(serializers.ModelSerializer):
 
 class MeSerializer(serializers.ModelSerializer):
     company = CompanySummarySerializer(read_only=True, allow_null=True)
+    employee_id = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "email", "full_name", "role", "must_change_password", "company"]
+        fields = ["id", "email", "full_name", "role", "must_change_password", "company", "employee_id"]
         read_only_fields = fields
+
+    def get_employee_id(self, obj) -> int | None:
+        """The user's Employee record (S2), or null (e.g. a superuser)."""
+        employee = getattr(obj, "employee", None)  # reverse 1:1; missing → None
+        return employee.pk if employee is not None else None
 
 
 class LoginSerializer(serializers.Serializer):

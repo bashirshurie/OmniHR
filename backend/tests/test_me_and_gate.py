@@ -26,6 +26,7 @@ def test_me_returns_current_user_for_every_role(auth_client, role):
         "role": role,
         "must_change_password": False,
         "company": {"id": user.company.id, "name": user.company.name, "slug": user.company.slug},
+        "employee_id": None,  # S2: a user without an Employee record
     }
 
 
