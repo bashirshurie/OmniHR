@@ -42,6 +42,12 @@ const STATUS_TONES = {
   submitted: 'warning',
   acknowledged: 'success',
   initiated: 'warning',
+  // Timesheet day statuses (D-37)
+  present: 'success',
+  on_leave: 'info',
+  holiday: 'info',
+  weekend: 'neutral',
+  absent: 'danger',
 };
 
 function humanize(status = '') {

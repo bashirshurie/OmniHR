@@ -1,6 +1,8 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .views import (
+    CalendarView,
     LeaveBalanceViewSet,
     LeaveLedgerViewSet,
     LeaveRequestViewSet,
@@ -15,4 +17,4 @@ router.register("leave-balances", LeaveBalanceViewSet, basename="leave-balance")
 router.register("leave-ledger", LeaveLedgerViewSet, basename="leave-ledger")
 router.register("leave-requests", LeaveRequestViewSet, basename="leave-request")
 
-urlpatterns = router.urls
+urlpatterns = [path("calendar/", CalendarView.as_view(), name="calendar"), *router.urls]

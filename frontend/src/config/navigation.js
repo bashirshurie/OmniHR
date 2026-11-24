@@ -33,8 +33,8 @@ export const NAV_GROUPS = [
     items: [
       { label: 'My profile', to: '/me/profile', roles: ALL_ROLES },
       { label: 'Onboarding', to: '/me/onboarding', roles: ALL_ROLES },
-      { label: 'Leave', to: '/me/leave', roles: ALL_ROLES, slice: 'S3' },
-      { label: 'Attendance', to: '/me/attendance', roles: ALL_ROLES, slice: 'S3' },
+      { label: 'Leave', to: '/me/leave', roles: ALL_ROLES },
+      { label: 'Attendance', to: '/me/attendance', roles: ALL_ROLES },
       { label: 'Payslips', to: '/me/payslips', roles: ALL_ROLES, slice: 'S4' },
     ],
   },
@@ -43,10 +43,18 @@ export const NAV_GROUPS = [
     items: [
       { label: 'Employees', to: '/admin/employees', roles: [HR, HM, PAY], labels: { [HM]: 'My team' } },
       { label: 'Onboarding', to: '/admin/onboarding', roles: [HR, HM] },
-      { label: 'Approvals', to: '/admin/approvals', roles: [HR, HM], slice: 'S3' },
+      { label: 'Approvals', to: '/admin/approvals', roles: [HR, HM] },
+      { label: 'Timesheets', to: '/admin/timesheets', roles: [HR, HM, PAY], labels: { [HM]: 'Team timesheets' } },
       { label: 'Reviews', to: '/admin/reviews', roles: [HR, HM], slice: 'S5' },
       { label: 'Offboarding', to: '/admin/offboarding', roles: [HR, HM, PAY], slice: 'S5' },
       { label: 'Audit log', to: '/admin/audit', roles: [HR], slice: 'S5' },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { label: 'Leave types', to: '/settings/leave-types', roles: [HR] },
+      { label: 'Public holidays', to: '/settings/holidays', roles: [HR] },
     ],
   },
   {

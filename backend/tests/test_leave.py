@@ -207,6 +207,20 @@ def test_preview_not_enough_and_scope(org):
     assert client_for(org["e1"]).get(url(action="preview"), {"leave_type": org["sick"].pk}).status_code == 400
 
 
+def test_D34_preview_across_years_is_the_same_400_as_create(org):
+    client = client_for(org["e1"])
+    params = {"leave_type": org["annual"].pk, "start_date": "2026-12-30", "end_date": "2027-01-04"}
+    res = client.get(url(action="preview"), params)
+    assert res.status_code == 400, res.content
+    assert res.data["error"]["fields"]["end_date"] == ["A leave request must start and end in the same calendar year."]
+    created = post_request(client, org["annual"], date(2026, 12, 30), date(2027, 1, 4))
+    assert created.status_code == 400
+    assert created.data["error"]["fields"] == res.data["error"]["fields"]
+    backwards = client.get(url(action="preview"), {**params, "start_date": "2026-12-10", "end_date": "2026-12-09"})
+    assert backwards.status_code == 400
+    assert "end_date" in backwards.data["error"]["fields"]
+
+
 def test_T18_overlap_with_pending_or_approved_is_409(org):
     client = client_for(org["e1"])
     first = post_request(client, org["annual"], date(2026, 12, 1), date(2026, 12, 3))
@@ -489,6 +503,25 @@ def test_pending_count_and_filters(org):
     assert _ids(hr.get(LEAVE_REQUESTS, {"leave_type": org["annual"].pk})) == {a.pk}
     assert _ids(hr.get(LEAVE_REQUESTS, {"date_from": "2026-12-10", "date_to": "2026-12-31"})) == {b.pk}
     assert client_for(org["m1"]).get(LEAVE_REQUESTS, {"status": "pending"}).data["count"] == 1
+
+
+def test_D39_exclude_self_drops_only_the_callers_requests_with_server_pagination(org):
+    reqs = {
+        key: request_leave(org[key], org["annual"], date(2026, 12, 1), date(2026, 12, 1))
+        for key in ("hr", "m1", "e1", "e2")
+    }
+    ids = {k: v.pk for k, v in reqs.items()}
+    pending = {"status": "pending", "exclude_self": "true"}
+    hr = client_for(org["hr"])
+    assert _ids(hr.get(LEAVE_REQUESTS, pending)) == {ids["m1"], ids["e1"], ids["e2"]}
+    page = hr.get(LEAVE_REQUESTS, {**pending, "page_size": 2}).data
+    assert (page["count"], len(page["results"]), page["next"] is not None) == (3, 2, True)
+    assert _ids(hr.get(LEAVE_REQUESTS, {"status": "pending", "exclude_self": "false"})) == set(ids.values())
+    # HM: team only, own request gone; employee: nothing left
+    assert _ids(client_for(org["m1"]).get(LEAVE_REQUESTS, pending)) == {ids["e1"]}
+    assert client_for(org["e1"]).get(LEAVE_REQUESTS, pending).data["count"] == 0
+    # Every row left is one the caller may decide
+    assert all(row["can_decide"] for row in hr.get(LEAVE_REQUESTS, pending).data["results"])
 
 
 def test_balances_and_ledger_are_scoped(org):

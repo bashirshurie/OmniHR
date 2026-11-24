@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { employeesApi, onboardingApi } from '../api/employees';
+import { balancesApi, leaveRequestsApi, leaveTypesApi, timesheetsApi } from '../api/leave';
 import { applicationsApi, interviewsApi, jobsApi, KEYS } from '../api/recruitment';
 import { useAuth } from '../auth/AuthProvider';
 import { roleLabel } from '../config/roles';
@@ -9,6 +10,8 @@ import StatCard from '../components/ui/StatCard';
 import StatusBadge from '../components/ui/StatusBadge';
 import { useMyEmployee } from '../features/employees/lookups';
 import OnboardingProgress from '../features/employees/OnboardingProgress';
+import ClockCard from '../features/attendance/ClockCard';
+import { currentMonth, currentYear, formatDays, pickAnnualBalance } from '../features/leave/lookups';
 import { addDays, businessDate, formatDate } from '../lib/format';
 
 /*
@@ -46,9 +49,21 @@ const RECRUITMENT_STATS = (isHM) => [
   },
 ];
 
+/** My "annual" balance this year: paid + uses a balance + most annual days (no name matching). */
+async function fetchAnnualBalance(employeeId) {
+  if (employeeId == null) return null;
+  const year = currentYear();
+  const [balances, types] = await Promise.all([
+    balancesApi.list({ employee: employeeId, year, page_size: 100 }),
+    leaveTypesApi.list({ page_size: 100 }),
+  ]);
+  return pickAnnualBalance(balances.results, types.results);
+}
+
 /*
- * Per-role tiles. An item with `fetch` is live (count from a list endpoint, keyed under
- * KEYS.dashboard so any action refreshes it); an item with `slice` is a placeholder until then.
+ * Per-role tiles. An item with `fetch` is live (keyed under KEYS.dashboard so any action
+ * refreshes it); it shows `value(data)` or, by default, the list `count`. An item with `slice`
+ * is a placeholder until then.
  */
 const ROLE_STATS = (user) => ({
   HR_ADMIN: [
@@ -66,7 +81,14 @@ const ROLE_STATS = (user) => ({
       to: '/admin/onboarding',
       fetch: () => employeesApi.list({ status: 'onboarding', page_size: 1 }),
     },
-    { label: 'Pending leave approvals', slice: 'S3', tone: 'warning' },
+    {
+      id: 'pending-leave',
+      label: 'Pending leave approvals',
+      tone: 'warning',
+      to: '/admin/approvals',
+      // Not my own requests: nobody approves their own (BR-20, D-39).
+      fetch: () => leaveRequestsApi.list({ status: 'pending', exclude_self: true, page_size: 1 }),
+    },
     { label: 'Payroll awaiting approval', slice: 'S4', tone: 'warning' },
   ],
   HIRING_MANAGER: [
@@ -77,11 +99,34 @@ const ROLE_STATS = (user) => ({
       to: '/admin/onboarding',
       fetch: () => employeesApi.list({ status: 'onboarding', manager: user.employee_id ?? -1, page_size: 1 }),
     },
-    { label: 'Team leave requests', slice: 'S3', tone: 'warning' },
+    {
+      id: 'team-leave',
+      label: 'Team leave requests',
+      tone: 'warning',
+      to: '/admin/approvals',
+      hint: () => 'Pending your decision',
+      fetch: () => leaveRequestsApi.list({ status: 'pending', exclude_self: true, page_size: 1 }),
+    },
   ],
   EMPLOYEE: [
-    { label: 'Annual leave available', slice: 'S3', tone: 'success' },
-    { label: 'Hours this month', slice: 'S3' },
+    {
+      id: 'annual-leave',
+      label: 'Annual leave available',
+      tone: 'success',
+      to: '/me/leave',
+      fetch: () => fetchAnnualBalance(user.employee_id),
+      value: (balance) => (balance ? `${formatDays(balance.available)} days` : '—'),
+      hint: (balance) => (balance ? `${balance.leave_type_name} ${balance.year}` : 'No balance this year'),
+    },
+    {
+      id: 'hours-month',
+      label: 'Hours this month',
+      to: '/me/attendance',
+      fetch: () => (user.employee_id == null ? null : timesheetsApi.get({ month: currentMonth() })),
+      value: (sheet) => (sheet ? Number(sheet.totals.hours).toFixed(1) : '—'),
+      hint: (sheet) =>
+        sheet ? `${sheet.totals.present_days} days present · ${Number(sheet.totals.overtime_hours).toFixed(1)} h overtime` : undefined,
+    },
     {
       id: 'my-open-tasks',
       label: 'Onboarding tasks left',
@@ -168,15 +213,16 @@ function MyEmployeeSummary() {
 }
 
 function LiveStat({ stat }) {
-  const query = useQuery({ queryKey: [KEYS.dashboard, stat.id], queryFn: stat.fetch });
+  const query = useQuery({ queryKey: [KEYS.dashboard, stat.id], queryFn: async () => (await stat.fetch()) ?? null });
+  const value = stat.value ? stat.value(query.data) : (query.data?.count ?? 0);
   return (
     <Link to={stat.to} className="block rounded-omni-lg hover:ring-2 hover:ring-primary/25">
       <StatCard
         label={stat.label}
         tone={stat.tone}
         loading={query.isLoading}
-        value={query.isError ? '—' : (query.data?.count ?? 0)}
-        hint={query.isError ? 'Could not load' : undefined}
+        value={query.isError ? '—' : value}
+        hint={query.isError ? 'Could not load' : query.isSuccess ? stat.hint?.(query.data) : undefined}
       />
     </Link>
   );
@@ -219,6 +265,8 @@ export default function DashboardPage() {
       </section>
 
       <MyEmployeeSummary />
+
+      {user.employee_id != null && <ClockCard className="mb-6" />}
 
       <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {recruiting && RECRUITMENT_STATS(role === 'HIRING_MANAGER').map((stat) => <LiveStat key={stat.id} stat={stat} />)}

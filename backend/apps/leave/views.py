@@ -1,8 +1,10 @@
+from django.conf import settings
 from django.http import Http404
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import mixins, status, viewsets
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.models import Role
 from apps.accounts.permissions import HasRoleOrReadOnly
@@ -13,6 +15,7 @@ from apps.employees.models import Employee
 from apps.employees.views import employee_scope
 
 from . import services
+from .calculations import WEEKDAY_CODES, work_weekdays
 from .filters import LeaveBalanceFilter, LeaveLedgerFilter, LeaveRequestFilter, PublicHolidayFilter
 from .models import LeaveBalance, LeaveLedger, LeaveRequest, LeaveType, PublicHoliday
 from .serializers import (
@@ -238,3 +241,33 @@ class LeaveRequestViewSet(
     def cancel(self, request, pk=None):
         leave = services.cancel(self.get_object(), request.user, client_ip(request))
         return self._respond(leave)
+
+
+@extend_schema(
+    tags=["leave"],
+    responses=inline_serializer(
+        "BusinessCalendar",
+        {
+            "work_week": serializers.ListField(child=serializers.CharField()),
+            "weekend": serializers.ListField(child=serializers.CharField()),
+            "work_day_hours": serializers.IntegerField(),
+            "timezone": serializers.CharField(),
+        },
+    ),
+)
+class CalendarView(APIView):
+    """GET calendar/ — the effective business calendar (D-08, D-41): working weekdays as configured
+    (`WORK_WEEK`), the weekend, hours per day and the business time zone. Any signed-in user."""
+
+    tenant_exempt = "Server-wide calendar settings; reads no company data."
+
+    def get(self, request):
+        weekdays = work_weekdays()
+        return Response(
+            {
+                "work_week": [code.strip().upper() for code in settings.WORK_WEEK],
+                "weekend": [code for i, code in enumerate(WEEKDAY_CODES) if i not in weekdays],
+                "work_day_hours": settings.WORK_DAY_HOURS,
+                "timezone": settings.TIME_ZONE,  # business dates are Africa/Nairobi (A-02)
+            }
+        )

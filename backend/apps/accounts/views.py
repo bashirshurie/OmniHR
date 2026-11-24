@@ -63,7 +63,7 @@ class CsrfView(CookieAuthView):
     responses={
         200: AuthTokenResponseSerializer,
         401: OpenApiResponse(description="invalid_credentials"),
-        429: OpenApiResponse(description="throttled (5/min per IP)"),
+        429: OpenApiResponse(description="throttled (LOGIN_THROTTLE_RATE per IP, default 5/min)"),
     },
 )
 class LoginView(CookieAuthView):

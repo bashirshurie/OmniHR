@@ -107,6 +107,13 @@ def test_stale_bearer_header_does_not_break_login(make_user):
 # --- T-32 throttle ---------------------------------------------------------------------------------
 
 
+def test_D40_tests_use_the_production_login_rate_whatever_env_says():
+    from django.conf import settings
+
+    assert settings.LOGIN_THROTTLE_RATE == "5/min"
+    assert settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["login"] == "5/min"
+
+
 def test_T32_sixth_login_in_a_minute_is_throttled(make_user):
     user = make_user()
     client = APIClient()

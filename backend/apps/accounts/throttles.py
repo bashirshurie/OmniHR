@@ -2,7 +2,8 @@ from rest_framework.throttling import SimpleRateThrottle
 
 
 class LoginRateThrottle(SimpleRateThrottle):
-    """BR-34: 5 login attempts per minute per client IP (X-Forwarded-For via NUM_PROXIES)."""
+    """BR-34: login attempts per client IP (X-Forwarded-For via NUM_PROXIES); rate from
+    LOGIN_THROTTLE_RATE, default 5/min."""
 
     scope = "login"
 

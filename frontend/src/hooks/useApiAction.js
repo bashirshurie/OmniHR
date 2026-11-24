@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { invalidatePeople } from '../api/employees';
+import { invalidateLeave } from '../api/leave';
 import { invalidateRecruitment } from '../api/recruitment';
 import { useToast } from '../components/ui/Toast';
 import { errorMessage } from '../features/recruitment/messages';
@@ -12,7 +13,8 @@ import { errorMessage } from '../features/recruitment/messages';
 export function useApiAction(mutationFn, { success, onSuccess, onError } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const refresh = () => Promise.all([invalidateRecruitment(queryClient), invalidatePeople(queryClient)]);
+  const refresh = () =>
+    Promise.all([invalidateRecruitment(queryClient), invalidatePeople(queryClient), invalidateLeave(queryClient)]);
 
   return useMutation({
     mutationFn,

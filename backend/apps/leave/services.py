@@ -142,11 +142,16 @@ def _insufficient(days, available) -> BusinessRuleError:
 # --- request validation & preview (BR-17, BR-18) ---------------------------------------------------
 
 
-def validate_dates(start_date: date, end_date: date, *, allow_past: bool) -> None:
+def validate_range(start_date: date, end_date: date) -> None:
+    """end ≥ start (BR-18) and one calendar year (D-34): shared by create and preview."""
     if end_date < start_date:
         raise _field_error("end_date", "End date must be on or after the start date.")
     if end_date.year != start_date.year:  # D-34
         raise _field_error("end_date", "A leave request must start and end in the same calendar year.")
+
+
+def validate_dates(start_date: date, end_date: date, *, allow_past: bool) -> None:
+    validate_range(start_date, end_date)
     if not allow_past and start_date < business_today():
         raise _field_error("start_date", "Start date cannot be in the past.")
 
@@ -159,9 +164,9 @@ class Preview:
 
 
 def preview(employee: Employee, leave_type: LeaveType, start_date: date, end_date: date) -> Preview:
-    """What a submit would count (BR-17) and whether the balance covers it (BR-19). No writes."""
-    if end_date < start_date:
-        raise _field_error("end_date", "End date must be on or after the start date.")
+    """What a submit would count (BR-17) and whether the balance covers it (BR-19). No writes.
+    Same range rules as create (BR-18, D-34); the past-date rule is left to submit."""
+    validate_range(start_date, end_date)
     days = working_days(employee.company_id, start_date, end_date)
     if not leave_type.requires_balance:
         return Preview(days, None, True)

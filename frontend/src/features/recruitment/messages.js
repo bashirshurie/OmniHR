@@ -1,5 +1,5 @@
 /**
- * Clear wording for the recruitment error codes (SPEC §4 F01–F05 failure column).
+ * Clear wording for the error codes (SPEC §4 failure column: recruitment F01–F05, leave/attendance F08–F09).
  * Codes whose server message carries the specifics (salary range, expiry time, file problem)
  * keep the server message.
  */
@@ -14,6 +14,19 @@ const FRIENDLY = {
   invalid_transition: 'This action is not possible in the current status. The page has been refreshed.',
   not_found: 'This record no longer exists or you do not have access to it.',
   forbidden: 'You do not have permission to do this.',
+  // Leave & attendance (S3, BR-18…BR-25)
+  already_clocked_in: 'You have already clocked in today. Clock out when you finish.',
+  not_clocked_in: 'You have not clocked in today, so there is nothing to clock out from.',
+  already_clocked_out: 'You have already clocked out today. Ask HR if your times need a correction.',
+  on_leave: 'You are on approved leave today, so you cannot clock in. Enjoy your time off!',
+};
+
+/** Leave codes whose server message names the numbers or dates; a short lead-in says what happened. */
+const LEAD_IN = {
+  insufficient_balance: 'Not enough leave balance.',
+  leave_overlap: 'These dates overlap another leave request.',
+  employee_not_eligible: 'Not allowed for this employee.',
+  in_use: 'Still in use.',
 };
 
 // interview_not_started (D-26): the server message names the start time; email_in_use names the email.
@@ -37,6 +50,7 @@ export function errorMessage(error) {
     return `${error.message} The application has been rejected (offer expired).`;
   }
   if (SERVER_FIRST.has(error.code) && error.message) return error.message;
+  if (LEAD_IN[error.code]) return error.message ? `${LEAD_IN[error.code]} ${error.message}` : LEAD_IN[error.code];
   if (FRIENDLY[error.code]) return FRIENDLY[error.code];
   if (error.status === 404) return FRIENDLY.not_found;
   if (error.status === 403) return FRIENDLY.forbidden;

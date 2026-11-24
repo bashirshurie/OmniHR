@@ -1,14 +1,33 @@
 """Shared settings. Environment-specific overrides live in dev.py / prod.py / test.py."""
 
+import os
+import re
 from datetime import timedelta
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env()
-environ.Env.read_env(BASE_DIR / ".env")
+DOTENV_PATH = BASE_DIR / ".env"
+_DOTENV_KEYS = "OMNIHR_DOTENV_KEYS"
+
+
+def _load_dotenv(path):
+    """`.env` fills only what the OS environment does not set (real env vars win, e.g. systemd).
+    Keys that an earlier load copied from `.env` into os.environ — inherited by `runserver`'s
+    reloaded child from the autoreloader parent — are dropped first and read again, so an edited
+    `.env` takes effect on the next reload instead of the parent's stale copy (the Mon–Fri bug)."""
+    for key in filter(None, os.environ.get(_DOTENV_KEYS, "").split(",")):
+        os.environ.pop(key, None)
+    before = set(os.environ)
+    environ.Env.read_env(path)
+    os.environ[_DOTENV_KEYS] = ",".join(sorted(set(os.environ) - before - {_DOTENV_KEYS}))
+
+
+_load_dotenv(DOTENV_PATH)
 
 SECRET_KEY = env("SECRET_KEY")
 DEBUG = env.bool("DEBUG", default=False)
@@ -130,6 +149,11 @@ WORK_WEEK = env.list("WORK_WEEK", default=["SAT", "SUN", "MON", "TUE", "WED", "T
 WORK_DAY_HOURS = 8  # every working day (no half-days, Known limitations)
 
 # --- DRF -------------------------------------------------------------------
+# BR-34: login attempts per client IP. Production keeps the default; local dev may raise it in .env.
+LOGIN_THROTTLE_RATE = env("LOGIN_THROTTLE_RATE", default="5/min")
+if not re.fullmatch(r"\d+/(s|sec|m|min|h|hour|d|day)", LOGIN_THROTTLE_RATE):
+    raise ImproperlyConfigured(f"LOGIN_THROTTLE_RATE must look like '5/min', got {LOGIN_THROTTLE_RATE!r}.")
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -148,7 +172,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
     "DEFAULT_THROTTLE_RATES": {
-        "login": "5/min",
+        "login": LOGIN_THROTTLE_RATE,
         "public_apply": "10/hour",
     },
     # Nginx sits in front of Gunicorn: take the client IP from X-Forwarded-For.
