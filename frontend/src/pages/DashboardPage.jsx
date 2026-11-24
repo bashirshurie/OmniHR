@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { employeesApi, onboardingApi } from '../api/employees';
 import { balancesApi, leaveRequestsApi, leaveTypesApi, timesheetsApi } from '../api/leave';
+import { payslipsApi, periodsApi } from '../api/payroll';
 import { applicationsApi, interviewsApi, jobsApi, KEYS } from '../api/recruitment';
 import { useAuth } from '../auth/AuthProvider';
 import { roleLabel } from '../config/roles';
@@ -12,7 +13,8 @@ import { useMyEmployee } from '../features/employees/lookups';
 import OnboardingProgress from '../features/employees/OnboardingProgress';
 import ClockCard from '../features/attendance/ClockCard';
 import { currentMonth, currentYear, formatDays, pickAnnualBalance } from '../features/leave/lookups';
-import { addDays, businessDate, formatDate } from '../lib/format';
+import { formatMonth } from '../features/payroll/constants';
+import { addDays, businessDate, formatDate, formatMoney, humanize } from '../lib/format';
 
 /*
  * Live recruitment tiles (S1). Each is a `count` from a list endpoint with page_size=1; the
@@ -60,10 +62,15 @@ async function fetchAnnualBalance(employeeId) {
   return pickAnnualBalance(balances.results, types.results);
 }
 
+/** Latest payroll period (by month) or null; shared by the Payroll Officer tiles (one request). */
+const latestPeriod = () => periodsApi.list({ page_size: 1 }).then((page) => page.results[0] ?? null);
+const periodLink = (period) => (period ? `/payroll/${period.id}` : '/payroll');
+
 /*
  * Per-role tiles. An item with `fetch` is live (keyed under KEYS.dashboard so any action
- * refreshes it); it shows `value(data)` or, by default, the list `count`. An item with `slice`
- * is a placeholder until then.
+ * refreshes it); it shows `value(data)` or, by default, the list `count`. Tiles with the same
+ * `queryId` share one request; `to` may be a function of the data. An item with `slice` is a
+ * placeholder until then.
  */
 const ROLE_STATS = (user) => ({
   HR_ADMIN: [
@@ -89,7 +96,14 @@ const ROLE_STATS = (user) => ({
       // Not my own requests: nobody approves their own (BR-20, D-39).
       fetch: () => leaveRequestsApi.list({ status: 'pending', exclude_self: true, page_size: 1 }),
     },
-    { label: 'Payroll awaiting approval', slice: 'S4', tone: 'warning' },
+    {
+      id: 'payroll-awaiting',
+      label: 'Payroll awaiting approval',
+      tone: 'warning',
+      to: '/payroll',
+      hint: (page) => (page?.count ? 'Submitted by Payroll, waiting for you' : 'Nothing to approve'),
+      fetch: () => periodsApi.list({ status: 'in_review', page_size: 1 }),
+    },
   ],
   HIRING_MANAGER: [
     {
@@ -134,13 +148,57 @@ const ROLE_STATS = (user) => ({
       to: '/me/onboarding',
       fetch: () => onboardingApi.list({ status: 'open', employee: user.employee_id ?? -1, page_size: 1 }),
     },
-    { label: 'Latest payslip', slice: 'S4' },
+    {
+      id: 'latest-payslip',
+      label: 'Latest payslip',
+      tone: 'success',
+      to: (slip) => (slip ? `/payslips/${slip.id}` : '/me/payslips'),
+      fetch: () =>
+        user.employee_id == null
+          ? null
+          : payslipsApi.list({ employee: user.employee_id, page_size: 1 }).then((page) => page.results[0] ?? null),
+      value: (slip) => (slip ? formatMoney(slip.net) : '—'),
+      hint: (slip) => (slip ? `Net pay · ${formatMonth(slip.period_month)} · View` : 'No payslip yet'),
+    },
   ],
   PAYROLL_OFFICER: [
-    { label: 'Current period', slice: 'S4' },
-    { label: 'Inputs in draft', slice: 'S4', tone: 'warning' },
-    { label: 'Employees on payroll', slice: 'S4', tone: 'success' },
-    { label: 'Last approved period', slice: 'S4' },
+    {
+      id: 'current-period',
+      queryId: 'latest-period',
+      label: 'Current period',
+      tone: 'warning',
+      to: periodLink,
+      fetch: latestPeriod,
+      value: (period) => (period ? humanize(period.status) : '—'),
+      hint: (period) => (period ? formatMonth(period.month) : 'No period yet — generate one'),
+    },
+    {
+      id: 'current-total-net',
+      queryId: 'latest-period',
+      label: 'Total net',
+      to: periodLink,
+      fetch: latestPeriod,
+      value: (period) => (period ? formatMoney(period.total_net) : '—'),
+      hint: (period) => (period ? `${formatMonth(period.month)} · gross ${formatMoney(period.total_gross)}` : undefined),
+    },
+    {
+      id: 'current-employees',
+      queryId: 'latest-period',
+      label: 'Employees on payroll',
+      tone: 'success',
+      to: periodLink,
+      fetch: latestPeriod,
+      value: (period) => (period ? period.input_count : '—'),
+      hint: (period) => (period ? formatMonth(period.month) : undefined),
+    },
+    {
+      id: 'last-approved',
+      label: 'Last approved period',
+      to: periodLink,
+      fetch: () => periodsApi.list({ status: 'approved', page_size: 1 }).then((page) => page.results[0] ?? null),
+      value: (period) => (period ? formatMonth(period.month) : '—'),
+      hint: (period) => (period ? `Net ${formatMoney(period.total_net)} · locked` : 'None yet'),
+    },
   ],
 });
 
@@ -213,10 +271,14 @@ function MyEmployeeSummary() {
 }
 
 function LiveStat({ stat }) {
-  const query = useQuery({ queryKey: [KEYS.dashboard, stat.id], queryFn: async () => (await stat.fetch()) ?? null });
+  const query = useQuery({
+    queryKey: [KEYS.dashboard, stat.queryId ?? stat.id],
+    queryFn: async () => (await stat.fetch()) ?? null,
+  });
   const value = stat.value ? stat.value(query.data) : (query.data?.count ?? 0);
+  const to = typeof stat.to === 'function' ? stat.to(query.data ?? null) : stat.to;
   return (
-    <Link to={stat.to} className="block rounded-omni-lg hover:ring-2 hover:ring-primary/25">
+    <Link to={to} className="block h-full rounded-omni-lg hover:ring-2 hover:ring-primary/25">
       <StatCard
         label={stat.label}
         tone={stat.tone}

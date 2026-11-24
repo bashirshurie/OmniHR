@@ -30,6 +30,7 @@ IsHRAdmin = HasRole(Role.HR_ADMIN)
 PAYROLL_ACTIONS = {"create": IsPayrollOfficer, "recalculate": IsPayrollOfficer, "submit": IsPayrollOfficer,
                    "approve": IsHRAdmin, "return_": IsHRAdmin}
 ZERO_MONEY = Value(0, output_field=DecimalField(max_digits=14, decimal_places=2))
+CSV_BOM = "﻿"
 
 
 @extend_schema(tags=["payroll"])
@@ -120,7 +121,8 @@ class PayrollPeriodViewSet(
     def export(self, request, pk=None):
         period = self.get_object()
         content = services.export_csv(period, request.user, client_ip(request))
-        response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+        # UTF-8 BOM first, so Excel reads the file as UTF-8 (names with accents, "—") (D-46).
+        response = HttpResponse(CSV_BOM + content, content_type="text/csv; charset=utf-8")
         response["Content-Disposition"] = f'attachment; filename="payroll-{period.month:%Y-%m}.csv"'
         return response
 

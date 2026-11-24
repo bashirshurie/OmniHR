@@ -7,9 +7,13 @@ const ACCENTS = {
   danger: 'bg-danger',
 };
 
+/**
+ * Fills its grid cell (h-full) so every card in a row has the same height; the hint line is
+ * always reserved (a blank line when there is none), so a hint never makes one card taller.
+ */
 export default function StatCard({ label, value, hint, tone = 'primary', loading = false }) {
   return (
-    <div className="relative overflow-hidden rounded-omni-lg border border-line bg-surface p-5">
+    <div className="relative flex h-full flex-col overflow-hidden rounded-omni-lg border border-line bg-surface p-5">
       <span className={cx('absolute inset-y-0 left-0 w-1', ACCENTS[tone])} aria-hidden="true" />
       <p className="text-sm font-medium text-muted">{label}</p>
       {loading ? (
@@ -17,7 +21,9 @@ export default function StatCard({ label, value, hint, tone = 'primary', loading
       ) : (
         <p className="mt-2 text-3xl font-semibold text-ink">{value}</p>
       )}
-      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+      <p className="mt-1 min-h-4 truncate text-xs text-muted" title={typeof hint === 'string' ? hint : undefined}>
+        {hint || <>&nbsp;</>}
+      </p>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 /**
- * Clear wording for the error codes (SPEC §4 failure column: recruitment F01–F05, leave/attendance F08–F09).
+ * Clear wording for the error codes (SPEC §4 failure column: recruitment F01–F05, leave/attendance F08–F09,
+ * payroll F10).
  * Codes whose server message carries the specifics (salary range, expiry time, file problem)
  * keep the server message.
  */
@@ -19,6 +20,9 @@ const FRIENDLY = {
   not_clocked_in: 'You have not clocked in today, so there is nothing to clock out from.',
   already_clocked_out: 'You have already clocked out today. Ask HR if your times need a correction.',
   on_leave: 'You are on approved leave today, so you cannot clock in. Enjoy your time off!',
+  // Payroll (S4, BR-26…BR-30)
+  payroll_locked: 'This payroll period is approved and locked. Nothing in it can be changed.',
+  company_mismatch: 'These records belong to different companies and cannot be combined.',
 };
 
 /** Leave codes whose server message names the numbers or dates; a short lead-in says what happened. */
@@ -27,6 +31,8 @@ const LEAD_IN = {
   leave_overlap: 'These dates overlap another leave request.',
   employee_not_eligible: 'Not allowed for this employee.',
   in_use: 'Still in use.',
+  period_exists: 'This month already has a payroll period.',
+  negative_net: 'Net pay cannot go below zero.',
 };
 
 // interview_not_started (D-26): the server message names the start time; email_in_use names the email.

@@ -26,10 +26,15 @@ import LoginPage from './pages/LoginPage';
 import MyAttendancePage from './pages/me/MyAttendancePage';
 import MyLeavePage from './pages/me/MyLeavePage';
 import MyOnboardingPage from './pages/me/MyOnboardingPage';
+import MyPayslipsPage from './pages/me/MyPayslipsPage';
+import PayslipPage from './pages/me/PayslipPage';
 import MyProfilePage from './pages/me/MyProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
 import OnboardingDetailPage from './pages/onboarding/OnboardingDetailPage';
 import OnboardingPage from './pages/onboarding/OnboardingPage';
+import PayrollPeriodDetailPage from './pages/payroll/PayrollPeriodDetailPage';
+import PayrollPeriodsPage from './pages/payroll/PayrollPeriodsPage';
+import PayrollReportPage from './pages/payroll/PayrollReportPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 import HolidaysPage from './pages/settings/HolidaysPage';
 import LeaveTypesPage from './pages/settings/LeaveTypesPage';
@@ -73,6 +78,16 @@ const LEAVE_ROUTES = [
   { path: '/settings/holidays', element: <HolidaysPage />, roles: [HR] },
 ];
 
+/**
+ * Payroll pages (S4). Periods are HR + Payroll only (HM / Employee → permission page, D-45);
+ * My payslips is every role's (own payslips; the server scopes, D-45).
+ */
+const PAYROLL_ROUTES = [
+  { path: '/payroll', element: <PayrollPeriodsPage />, roles: [PAY, HR] },
+  { path: '/payroll/:id', element: <PayrollPeriodDetailPage />, roles: [PAY, HR] },
+  { path: '/me/payslips', element: <MyPayslipsPage />, roles: ALL_ROLES },
+];
+
 export default function App() {
   return (
     <Routes>
@@ -104,6 +119,28 @@ export default function App() {
         }
       />
 
+      {/* Payslip print view: every role; anyone else's payslip is a server 404 (D-45). */}
+      <Route
+        path="/payslips/:id"
+        element={
+          <RequireAuth>
+            <PayslipPage />
+          </RequireAuth>
+        }
+      />
+
+      {/* Payroll report print view: HR + Payroll only, like the periods (D-45). */}
+      <Route
+        path="/payroll/:id/report"
+        element={
+          <RequireAuth>
+            <RequireRole roles={[PAY, HR]}>
+              <PayrollReportPage />
+            </RequireRole>
+          </RequireAuth>
+        }
+      />
+
       {/* Signed in, inside the layout */}
       <Route
         element={
@@ -113,7 +150,7 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
-        {[...RECRUITMENT_ROUTES, ...PEOPLE_ROUTES, ...LEAVE_ROUTES].map((route) => (
+        {[...RECRUITMENT_ROUTES, ...PEOPLE_ROUTES, ...LEAVE_ROUTES, ...PAYROLL_ROUTES].map((route) => (
           <Route
             key={route.path}
             path={route.path}

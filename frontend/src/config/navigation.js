@@ -35,7 +35,7 @@ export const NAV_GROUPS = [
       { label: 'Onboarding', to: '/me/onboarding', roles: ALL_ROLES },
       { label: 'Leave', to: '/me/leave', roles: ALL_ROLES },
       { label: 'Attendance', to: '/me/attendance', roles: ALL_ROLES },
-      { label: 'Payslips', to: '/me/payslips', roles: ALL_ROLES, slice: 'S4' },
+      { label: 'Payslips', to: '/me/payslips', roles: ALL_ROLES },
     ],
   },
   {
@@ -59,7 +59,7 @@ export const NAV_GROUPS = [
   },
   {
     label: 'Payroll',
-    items: [{ label: 'Payroll periods', to: '/payroll', roles: [PAY, HR], slice: 'S4' }],
+    items: [{ label: 'Payroll periods', to: '/payroll', roles: [PAY, HR] }],
   },
   {
     label: 'Reports',

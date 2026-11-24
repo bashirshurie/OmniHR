@@ -2,6 +2,7 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from django.conf import settings
 from rest_framework import serializers
 
 from .models import PayrollInput, PayrollPeriod
@@ -18,6 +19,7 @@ class PayrollPeriodSerializer(serializers.ModelSerializer):
     input_count = serializers.IntegerField(read_only=True, default=0)
     total_gross = serializers.DecimalField(**MONEY, read_only=True, default=Decimal("0.00"))
     total_net = serializers.DecimalField(**MONEY, read_only=True, default=Decimal("0.00"))
+    tax_rate = serializers.SerializerMethodField(help_text="PAYROLL_TAX_RATE, e.g. \"0.05\" (D-46)")
 
     class Meta:
         model = PayrollPeriod
@@ -25,12 +27,16 @@ class PayrollPeriodSerializer(serializers.ModelSerializer):
             "id", "month", "label", "status", "is_locked",
             "prepared_by", "prepared_by_name", "approved_by", "approved_by_name",
             "submitted_at", "approved_at", "return_note",
-            "input_count", "total_gross", "total_net", "created_at", "updated_at",
+            "input_count", "total_gross", "total_net", "tax_rate", "created_at", "updated_at",
         ]
         read_only_fields = fields
 
     def get_label(self, obj) -> str:
         return f"{obj.month:%Y-%m}"
+
+    def get_tax_rate(self, obj) -> str:
+        """The server's rate, read-only, so the UI can preview tax exactly; the server still computes it."""
+        return str(settings.PAYROLL_TAX_RATE)
 
 
 class PayrollPeriodCreateSerializer(serializers.Serializer):

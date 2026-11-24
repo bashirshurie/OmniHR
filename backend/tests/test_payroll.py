@@ -970,7 +970,9 @@ def test_export_csv_is_audited_and_safe(org):
         assert res.status_code == 200
         assert res["Content-Type"].startswith("text/csv")
         assert 'filename="payroll-2026-11.csv"' in res["Content-Disposition"]
-        rows = list(csv.reader(io.StringIO(res.content.decode())))
+        # D-46: UTF-8 BOM first so Excel opens it as UTF-8; exactly one, then the header.
+        assert res.content.startswith(b"\xef\xbb\xbfperiod,")
+        rows = list(csv.reader(io.StringIO(res.content.decode("utf-8-sig"))))
         assert rows[0][:3] == ["period", "employee_no", "employee_name"]
         assert len(rows) == 7
         notes = [row[-1] for row in rows[1:]]
@@ -978,6 +980,34 @@ def test_export_csv_is_audited_and_safe(org):
     logs = AuditLog.objects.filter(action="payrollperiod.exported", entity_id=str(period.pk))
     assert logs.count() == 2
     assert logs.first().changes == {"rows": 6, "status": "draft"}
+
+
+def test_export_csv_keeps_non_ascii_names_for_excel(org):
+    period = generate(org)
+    org["e1"].user.full_name = "Zoë Müller — Ñúñez"
+    org["e1"].user.save(update_fields=["full_name"])
+    services.recalculate(period, org["payroll"].user)
+    res = client_for(org["hr"]).get(f"{PERIODS}{period.pk}/export/")
+    assert res.content.count(b"\xef\xbb\xbf") == 1
+    assert "Zoë Müller — Ñúñez" in res.content.decode("utf-8-sig")
+
+
+# --- D-46: tax rate exposed read-only for the edit preview ------------------------------------
+
+
+def test_period_exposes_the_server_tax_rate(org, settings):
+    period = generate(org)
+    client = client_for(org["payroll"])
+    assert client.get(f"{PERIODS}{period.pk}/").data["tax_rate"] == "0.05"
+    settings.PAYROLL_TAX_RATE = Decimal("0.10")
+    assert client.get(f"{PERIODS}{period.pk}/").data["tax_rate"] == "0.10"
+    assert client.get(PERIODS).data["results"][0]["tax_rate"] == "0.10"
+
+
+def test_tax_rate_is_read_only(org):
+    period = generate(org)
+    res = client_for(org["payroll"]).patch(f"{PERIODS}{period.pk}/", {"tax_rate": "0.50"}, format="json")
+    assert res.status_code == 405
 
 
 # --- BR-36: nothing sensitive in the audit -------------------------------------------------------
