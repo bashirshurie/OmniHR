@@ -43,6 +43,19 @@ def count_working_days(
     return sum(1 for d in iter_days(start, end) if d.weekday() in weekdays and d not in holidays)
 
 
+def count_working_days_by_year(
+    start: date, end: date, holidays: Iterable[date] = (), weekdays: frozenset[int] | None = None
+) -> dict[int, int]:
+    """Working days in [start, end] per calendar year, years without one left out, in year order
+    (D-54: a request across 31 Dec spends each year's balance separately)."""
+    result = {}
+    for year in range(start.year, end.year + 1):
+        days = count_working_days(max(start, date(year, 1, 1)), min(end, date(year, 12, 31)), holidays, weekdays)
+        if days:
+            result[year] = days
+    return result
+
+
 def company_holidays(company_id, start: date, end: date) -> set[date]:
     from .models import PublicHoliday
 
@@ -55,6 +68,12 @@ def working_days(company, start: date, end: date) -> int:
     """Working days of `company` in [start, end]: WORK_WEEK minus its PublicHoliday rows."""
     company_id = getattr(company, "pk", company)
     return count_working_days(start, end, company_holidays(company_id, start, end))
+
+
+def working_days_by_year(company, start: date, end: date) -> dict[int, int]:
+    """`working_days` split per calendar year (D-54)."""
+    company_id = getattr(company, "pk", company)
+    return count_working_days_by_year(start, end, company_holidays(company_id, start, end))
 
 
 def round_half_day(value: Decimal) -> Decimal:

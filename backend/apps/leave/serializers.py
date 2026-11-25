@@ -120,7 +120,18 @@ class LeavePreviewQuerySerializer(serializers.Serializer):
     employee = serializers.IntegerField(required=False)
 
 
-class LeavePreviewSerializer(serializers.Serializer):
+class LeavePreviewYearSerializer(serializers.Serializer):
+    year = serializers.IntegerField()
     working_days = serializers.IntegerField()
     available = serializers.DecimalField(max_digits=5, decimal_places=1, allow_null=True)
     enough = serializers.BooleanField()
+
+
+class LeavePreviewSerializer(serializers.Serializer):
+    """Totals plus the per-calendar-year breakdown (D-54): each year's part is checked against that
+    year's balance; `enough` is true only when every year covers its part."""
+
+    working_days = serializers.IntegerField()
+    available = serializers.DecimalField(max_digits=5, decimal_places=1, allow_null=True)
+    enough = serializers.BooleanField()
+    years = LeavePreviewYearSerializer(many=True)

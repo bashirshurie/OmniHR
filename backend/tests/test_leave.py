@@ -19,6 +19,7 @@ from apps.employees.models import Employee, EmployeeStatus
 from apps.leave import services
 from apps.leave.calculations import (
     count_working_days,
+    count_working_days_by_year,
     prorated_entitlement,
     round_half_day,
     work_weekdays,
@@ -119,6 +120,16 @@ def test_prorated_entitlement(annual, hired, year, expected):
     assert prorated_entitlement(Decimal(annual), hired, year) == Decimal(expected)
 
 
+def test_D54_working_days_split_per_calendar_year():
+    weekdays = work_weekdays(SAT_THU)
+    # Tue 29 Dec 2026 → Mon 4 Jan 2027: 29/30/31 Dec + 2/3/4 Jan (Fri 1 Jan is the weekend)
+    assert count_working_days_by_year(date(2026, 12, 29), date(2027, 1, 4), weekdays=weekdays) == {2026: 3, 2027: 3}
+    # A year with no working day is left out (Fri 1 Jan is a weekend day, 2 Jan a holiday)
+    split = count_working_days_by_year(date(2026, 12, 31), date(2027, 1, 2), {date(2027, 1, 2)}, weekdays)
+    assert split == {2026: 1}
+    assert count_working_days_by_year(date(2026, 12, 1), date(2026, 12, 3), weekdays=weekdays) == {2026: 3}
+
+
 def test_round_half_day():
     assert round_half_day(Decimal("1.25")) == Decimal("1.5")
     assert round_half_day(Decimal("1.24")) == Decimal("1.0")
@@ -187,9 +198,19 @@ def test_preview_returns_days_available_and_enough(org):
     params = {"leave_type": org["annual"].pk, "start_date": "2026-12-01", "end_date": "2026-12-07"}
     res = client.get(url(action="preview"), params)
     assert res.status_code == 200, res.content
-    assert res.data == {"working_days": 6, "available": "21.0", "enough": True}
+    assert res.data == {
+        "working_days": 6,
+        "available": "21.0",
+        "enough": True,
+        "years": [{"year": 2026, "working_days": 6, "available": "21.0", "enough": True}],
+    }
     unpaid = client.get(url(action="preview"), {**params, "leave_type": org["unpaid"].pk})
-    assert unpaid.data == {"working_days": 6, "available": None, "enough": True}
+    assert unpaid.data == {
+        "working_days": 6,
+        "available": None,
+        "enough": True,
+        "years": [{"year": 2026, "working_days": 6, "available": None, "enough": True}],
+    }
     assert not LeaveRequest.objects.exists()  # preview never writes
 
 
@@ -200,25 +221,31 @@ def test_preview_not_enough_and_scope(org):
     )  # fmt: skip  (9 days of 10)
     params = {"leave_type": org["sick"].pk, "start_date": "2026-12-14", "end_date": "2026-12-15"}
     res = client_for(org["e1"]).get(url(action="preview"), params)
-    assert res.data == {"working_days": 2, "available": "1.0", "enough": False}
+    assert (res.data["working_days"], res.data["available"], res.data["enough"]) == (2, "1.0", False)
+    assert res.data["years"] == [{"year": 2026, "working_days": 2, "available": "1.0", "enough": False}]
     # HM previews for a team member; another manager's report → 404
     assert client_for(org["m1"]).get(url(action="preview"), {**params, "employee": org["e1"].pk}).status_code == 200
     assert client_for(org["m2"]).get(url(action="preview"), {**params, "employee": org["e1"].pk}).status_code == 404
     assert client_for(org["e1"]).get(url(action="preview"), {"leave_type": org["sick"].pk}).status_code == 400
 
 
-def test_D34_preview_across_years_is_the_same_400_as_create(org):
+def test_D54_preview_beyond_next_year_is_the_same_400_as_create(org):
     client = client_for(org["e1"])
-    params = {"leave_type": org["annual"].pk, "start_date": "2026-12-30", "end_date": "2027-01-04"}
+    message = ["Leave can only be requested up to the end of 2027."]
+    params = {"leave_type": org["annual"].pk, "start_date": "2028-01-03", "end_date": "2028-01-04"}
     res = client.get(url(action="preview"), params)
     assert res.status_code == 400, res.content
-    assert res.data["error"]["fields"]["end_date"] == ["A leave request must start and end in the same calendar year."]
-    created = post_request(client, org["annual"], date(2026, 12, 30), date(2027, 1, 4))
+    assert res.data["error"]["fields"] == {"start_date": message}
+    created = post_request(client, org["annual"], date(2028, 1, 3), date(2028, 1, 4))
     assert created.status_code == 400
     assert created.data["error"]["fields"] == res.data["error"]["fields"]
+    across = client.get(url(action="preview"), {**params, "start_date": "2027-12-30", "end_date": "2028-01-03"})
+    assert across.status_code == 400
+    assert across.data["error"]["fields"] == {"end_date": message}
     backwards = client.get(url(action="preview"), {**params, "start_date": "2026-12-10", "end_date": "2026-12-09"})
     assert backwards.status_code == 400
     assert "end_date" in backwards.data["error"]["fields"]
+    assert not LeaveBalance.objects.filter(year=2028).exists()
 
 
 def test_T18_overlap_with_pending_or_approved_is_409(org):
@@ -242,19 +269,29 @@ def test_T19_request_over_available_is_409_and_balance_unchanged(org):
     assert res.status_code == 409
     error = res.data["error"]
     assert error["code"] == "insufficient_balance"
-    assert error["message"] == "Requested 12 days but only 10 are available."
-    assert error["fields"] == {"end_date": ["Exceeds available balance."]}
+    assert error["message"] == "Requested 12 days from the 2026 balance but only 10 are available."
+    assert error["fields"] == {"end_date": ["Exceeds the available 2026 balance."]}
     bal = balance(org["e1"], org["sick"])
     assert (bal.pending, bal.used) == (0, 0)
     assert not LeaveRequest.objects.exists()
 
 
-def test_T19_no_balance_row_means_zero_available(org):
-    LeaveLedger.objects.filter(balance__employee=org["e1"], balance__leave_type=org["sick"]).delete()  # queryset delete
-    LeaveBalance.objects.filter(employee=org["e1"], leave_type=org["sick"]).delete()
-    res = post_request(client_for(org["e1"]), org["sick"], date(2026, 12, 1), date(2026, 12, 1))
+def test_T19_year_before_hire_has_no_balance_and_zero_available(org):
+    future = hire(hire_date=date(2027, 2, 10))  # onboarding now, starts next year: nothing for 2026
+    res = post_request(client_for(future), org["sick"], date(2026, 12, 1), date(2026, 12, 1))
     assert res.status_code == 409
-    assert res.data["error"]["message"] == "Requested 1 days but only 0 are available."
+    assert res.data["error"]["message"] == "Requested 1 days from the 2026 balance but only 0 are available."
+    assert not LeaveBalance.objects.filter(employee=future, year=2026).exists()
+
+
+def test_D54_eligible_for_year_needs_hire_on_or_before_and_no_earlier_exit(org):
+    assert services.eligible_for_year(org["e1"], 2027)
+    assert not services.eligible_for_year(hire(hire_date=date(2027, 2, 10)), 2026)
+    Employee.objects.filter(pk=org["e2"].pk).update(status=EmployeeStatus.TERMINATED)
+    org["e2"].refresh_from_db()
+    assert not services.eligible_for_year(org["e2"], 2026)
+    assert services.balance_for(org["e2"], org["annual"], 2027, lock=False) is None
+    assert not LeaveBalance.objects.filter(employee=org["e2"], year=2027).exists()
 
 
 def test_T19_db_check_balance_can_never_go_below_zero(org):
@@ -278,7 +315,8 @@ def test_BR18_validation_errors(org):
     cases = [
         ((date(2026, 12, 3), date(2026, 12, 1)), "end_date"),  # end < start
         ((date(2026, 12, 4), date(2026, 12, 4)), "end_date"),  # Friday only: no working day
-        ((date(2026, 12, 30), date(2027, 1, 3)), "end_date"),  # D-34: one calendar year
+        ((date(2028, 1, 3), date(2028, 1, 4)), "start_date"),  # D-54: current or next year only
+        ((date(2027, 12, 30), date(2028, 1, 3)), "end_date"),
         ((date(2026, 11, 23), date(2026, 11, 24)), "start_date"),  # in the past
     ]
     for (start, end), field in cases:
@@ -391,6 +429,124 @@ def test_BR21_cancel_approved_already_started_is_409(org):
     assert balance(org["e1"], org["annual"]).used == Decimal("2.0")
 
 
+# --- D-54: lazy grant and requests across 31 Dec ----------------------------------------------------
+
+
+def _drop_next_year_balances():
+    assert not LeaveBalance.objects.filter(year=2027).exists()  # nobody ran grant_leave_year
+
+
+def test_D54_next_year_request_without_balance_grants_it_on_demand(org):
+    _drop_next_year_balances()
+    res = post_request(client_for(org["e1"]), org["annual"], date(2027, 1, 5), date(2027, 1, 7))
+    assert res.status_code == 201, res.content
+    bal = balance(org["e1"], org["annual"], 2027)
+    assert (bal.entitled, bal.pending, bal.used) == (Decimal("21.0"), Decimal("3.0"), 0)  # hired 2025: full
+    grant = LeaveLedger.objects.get(balance=bal, kind=LedgerKind.GRANT)
+    assert (grant.days, grant.actor, grant.request) == (Decimal("21.0"), None, None)
+    assert ledger_kinds(LeaveRequest.objects.get(pk=res.data["id"])) == [LedgerKind.RESERVE]
+    entry = AuditLog.objects.get(action="leavebalance.granted", entity_id=str(bal.pk))
+    assert entry.actor is None  # system action
+    assert (entry.changes["year"], entry.changes["entitled"], entry.changes["source"]) == (2027, "21.0", "on_demand")
+    # Only the type asked for is granted; Sick 2027 still waits for its first use (or the command).
+    assert not LeaveBalance.objects.filter(employee=org["e1"], leave_type=org["sick"], year=2027).exists()
+
+
+def test_D54_lazy_grant_prorates_only_in_the_hire_year(org):
+    newcomer = hire(hire_date=date(2026, 7, 1))  # hook: 2026 prorated (6 months → 10.5)
+    assert balance(newcomer, org["annual"]).entitled == Decimal("10.5")
+    request_leave(newcomer, org["annual"], date(2027, 1, 5), date(2027, 1, 5))
+    assert balance(newcomer, org["annual"], 2027).entitled == Decimal("21.0")
+    # Hired this year after a balance was removed: re-granted prorated, like the hook.
+    LeaveLedger.objects.filter(balance__employee=newcomer, balance__leave_type=org["sick"]).delete()
+    LeaveBalance.objects.filter(employee=newcomer, leave_type=org["sick"], year=2026).delete()
+    request_leave(newcomer, org["sick"], date(2026, 12, 1), date(2026, 12, 1))
+    assert balance(newcomer, org["sick"]).entitled == Decimal("5.0")
+
+
+def test_D54_preview_grants_once_and_shows_next_year_balance(org):
+    _drop_next_year_balances()
+    client = client_for(org["e1"])
+    params = {"leave_type": org["annual"].pk, "start_date": "2027-01-05", "end_date": "2027-01-07"}
+    for _ in range(2):
+        res = client.get(url(action="preview"), params)
+        assert res.status_code == 200, res.content
+        assert res.data["years"] == [{"year": 2027, "working_days": 3, "available": "21.0", "enough": True}]
+    assert LeaveBalance.objects.filter(employee=org["e1"], year=2027).count() == 1
+    assert AuditLog.objects.filter(action="leavebalance.granted").count() == 1
+    assert not LeaveRequest.objects.exists()
+
+
+def test_D54_cross_year_request_reserves_both_years_and_approve_then_cancel_restores_both(org):
+    # Tue 29 Dec 2026 → Mon 4 Jan 2027: 3 working days in each year
+    client = client_for(org["e1"])
+    params = {"leave_type": org["annual"].pk, "start_date": "2026-12-29", "end_date": "2027-01-04"}
+    res = client.get(url(action="preview"), params)
+    assert res.status_code == 200, res.content
+    assert (res.data["working_days"], res.data["available"], res.data["enough"]) == (6, "42.0", True)
+    assert res.data["years"] == [
+        {"year": 2026, "working_days": 3, "available": "21.0", "enough": True},
+        {"year": 2027, "working_days": 3, "available": "21.0", "enough": True},
+    ]
+
+    created = post_request(client, org["annual"], date(2026, 12, 29), date(2027, 1, 4))
+    assert created.status_code == 201, created.content
+    assert created.data["days"] == "6.0"
+    leave = LeaveRequest.objects.get(pk=created.data["id"])
+    for year in (2026, 2027):
+        bal = balance(org["e1"], org["annual"], year)
+        assert (bal.pending, bal.used) == (Decimal("3.0"), 0), year
+    reserves = LeaveLedger.objects.filter(request=leave, kind=LedgerKind.RESERVE)
+    assert sorted(reserves.values_list("balance__year", "days")) == [(2026, Decimal("3.0")), (2027, Decimal("3.0"))]
+
+    services.approve(leave, org["m1"].user)
+    for year in (2026, 2027):
+        bal = balance(org["e1"], org["annual"], year)
+        assert (bal.pending, bal.used, bal.available) == (0, Decimal("3.0"), Decimal("18.0")), year
+
+    assert client.post(url(leave, "cancel")).status_code == 200
+    for year in (2026, 2027):
+        bal = balance(org["e1"], org["annual"], year)
+        assert (bal.pending, bal.used, bal.available) == (0, 0, Decimal("21.0")), year
+        kinds = list(LeaveLedger.objects.filter(request=leave, balance=bal).order_by("id").values_list("kind", flat=True))
+        assert kinds == [LedgerKind.RESERVE, LedgerKind.RELEASE, LedgerKind.DEDUCT, LedgerKind.RESTORE], year
+
+
+def test_D54_cross_year_pending_reject_and_cancel_release_both_years(org):
+    for action, actor in (("reject", org["m1"]), ("cancel", org["e1"])):
+        leave = request_leave(org["e1"], org["annual"], date(2026, 12, 29), date(2027, 1, 4))
+        assert client_for(actor).post(url(leave, action)).status_code == 200, action
+        for year in (2026, 2027):
+            bal = balance(org["e1"], org["annual"], year)
+            assert (bal.pending, bal.used) == (0, 0), (action, year)
+        releases = LeaveLedger.objects.filter(request=leave, kind=LedgerKind.RELEASE)
+        assert sorted(releases.values_list("balance__year", flat=True)) == [2026, 2027]
+
+
+def test_D54_cross_year_insufficient_in_either_year_is_409_naming_it(org):
+    client = client_for(org["e1"])
+    services.balance_for(org["e1"], org["annual"], 2027, lock=False)  # granted (21)
+    LeaveBalance.objects.filter(employee=org["e1"], leave_type=org["annual"], year=2027).update(entitled=2)
+    res = post_request(client, org["annual"], date(2026, 12, 29), date(2027, 1, 4))
+    assert res.status_code == 409, res.content
+    assert res.data["error"]["code"] == "insufficient_balance"
+    assert res.data["error"]["message"] == "Requested 3 days from the 2027 balance but only 2 are available."
+    assert res.data["error"]["fields"] == {"end_date": ["Exceeds the available 2027 balance."]}
+    preview = client.get(url(action="preview"), {"leave_type": org["annual"].pk, "start_date": "2026-12-29", "end_date": "2027-01-04"})
+    assert preview.data["enough"] is False
+    assert [row["enough"] for row in preview.data["years"]] == [True, False]
+
+    LeaveBalance.objects.filter(employee=org["e1"], leave_type=org["annual"], year=2027).update(entitled=21)
+    LeaveBalance.objects.filter(employee=org["e1"], leave_type=org["annual"], year=2026).update(entitled=1)
+    res = post_request(client, org["annual"], date(2026, 12, 29), date(2027, 1, 4))
+    assert res.status_code == 409
+    assert res.data["error"]["message"] == "Requested 3 days from the 2026 balance but only 1 are available."
+    # Nothing was reserved in either year
+    assert not LeaveRequest.objects.exists()
+    assert not LeaveLedger.objects.filter(kind=LedgerKind.RESERVE).exists()
+    assert LeaveBalance.objects.filter(employee=org["e1"], pending__gt=0).count() == 0
+
+
 def test_ledger_is_append_only(org):
     entry = LeaveLedger.objects.first()
     entry.note = "edited"
@@ -463,6 +619,29 @@ def test_T20_two_concurrent_submits_exceeding_balance_exactly_one_succeeds(froze
     assert [r[1] for r in results if r[0] == "err"] == ["insufficient_balance"]
     assert balance(employee, types["sick"]).pending == Decimal("3.0")
     assert LeaveRequest.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_D54_concurrent_first_requests_create_one_balance_row(frozen_calendar):
+    """Nobody ran grant_leave_year 2027: two submits and a preview of next-year leave arrive at
+    once. Exactly one 2027 balance (one grant) is created and both reservations land on it."""
+    types = leave_types()
+    employee = hire()
+    hr = hire(Role.HR_ADMIN)
+    assert not LeaveBalance.objects.filter(year=2027).exists()
+
+    results = run_parallel(
+        lambda: request_leave(employee, types["annual"], date(2027, 1, 5), date(2027, 1, 7)),
+        lambda: request_leave(employee, types["annual"], date(2027, 1, 10), date(2027, 1, 12), actor=hr.user),
+        lambda: services.preview(employee, types["annual"], date(2027, 2, 1), date(2027, 2, 2)),
+    )
+
+    assert [r[0] for r in results] == ["ok", "ok", "ok"], results
+    balances = LeaveBalance.objects.filter(employee=employee, leave_type=types["annual"], year=2027)
+    assert balances.count() == 1
+    assert (balances[0].entitled, balances[0].pending) == (Decimal("21.0"), Decimal("6.0"))
+    assert LeaveLedger.objects.filter(balance__year=2027, kind=LedgerKind.GRANT).count() == 1
+    assert AuditLog.objects.filter(action="leavebalance.granted").count() == 1
 
 
 # --- scope & RBAC (BR-33, D-32) ----------------------------------------------------------------------

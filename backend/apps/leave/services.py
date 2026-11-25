@@ -1,10 +1,15 @@
-"""Leave business logic (F08; BR-17…BR-22, BR-36, D-33…D-35, D-38). Views stay thin.
+"""Leave business logic (F08; BR-17…BR-22, BR-36, D-33, D-35, D-38, D-54). Views stay thin.
 
 Locking: a request is created under a lock on the Employee row (no two overlapping requests can
 slip in side by side) and every balance change locks the LeaveBalance row (`select_for_update`),
 so two concurrent submits or approvals can never both spend the same days (BR-19, T-20). Lock
-order is always employee/request → balance."""
+order is always employee/request → balances in year order.
 
+Years (D-54): a request may cross 31 Dec; its working days are split per calendar year and each
+part is checked, reserved, deducted, released and restored against that year's balance. A missing
+balance for the current or next year is granted on demand (lazy grant)."""
+
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -19,7 +24,12 @@ from apps.employees.models import Employee, EmployeeStatus
 from apps.offboarding.selectors import employment_end_date, employment_window
 from apps.recruitment.services import business_today
 
-from .calculations import count_working_days, company_holidays, prorated_entitlement, working_days
+from .calculations import (
+    count_working_days,
+    company_holidays,
+    prorated_entitlement,
+    working_days_by_year,
+)
 from .models import (
     ACTIVE_LEAVE_STATUSES,
     LEAVE_TRANSITIONS,
@@ -93,8 +103,14 @@ def _ledger(balance, kind, days, *, actor=None, request=None, note="") -> LeaveL
 
 def grant_balance(employee: Employee, leave_type: LeaveType, year: int, entitled, *, actor=None, note=""):
     """Create the (employee, type, year) balance with a `grant` ledger entry. Idempotent: an existing
-    balance is returned untouched. Returns (balance, created)."""
+    balance is returned untouched. Returns (balance, created).
+
+    The Employee row is locked first, so every grant (hire hook, command, lazy grant D-54) keeps the
+    module's lock order employee → balance. Without it a preview's grant could deadlock with a
+    submit: the submit holds the employee lock and waits on the uncommitted balance row, while that
+    row's FK check waits for a share lock on the same employee."""
     with transaction.atomic():
+        Employee.objects.select_for_update().only("pk").get(pk=employee.pk)
         balance, created = LeaveBalance.objects.get_or_create(
             employee=employee,
             leave_type=leave_type,
@@ -149,23 +165,99 @@ def _locked_balance(employee_id, leave_type_id, year):
     )
 
 
-def _insufficient(days, available) -> BusinessRuleError:
+def last_request_year() -> int:
+    """D-54: leave can be requested for the current and the next calendar year."""
+    return business_today().year + 1
+
+
+def eligible_for_year(employee: Employee, year: int) -> bool:
+    """D-54: working (onboarding/active/offboarding), hired on/before `year`, not leaving before it."""
+    if employee.status not in WORKING_EMPLOYEE_STATUSES or employee.hire_date.year > year:
+        return False
+    last_day = employment_end_date(employee)
+    return last_day is None or last_day.year >= year
+
+
+def balance_for(employee: Employee, leave_type: LeaveType, year: int, *, lock: bool) -> LeaveBalance | None:
+    """The (employee, type, year) balance, row-locked when `lock`. Lazy grant (D-54): when it is
+    missing for the current or next year and the employee is eligible that year, it is created
+    here, in the caller's transaction, with the annual entitlement (prorated only if hired that
+    year), a `grant` ledger entry and a system audit entry. Two first requests at once cannot both
+    create it: grant_balance re-checks under the employee lock (and the unique (employee, type,
+    year) constraint stays the last line of defence)."""
+
+    def fetch():
+        rows = LeaveBalance.objects.filter(employee_id=employee.pk, leave_type_id=leave_type.pk, year=year)
+        return (rows.select_for_update() if lock else rows).first()
+
+    balance = fetch()
+    if balance is not None or not business_today().year <= year <= last_request_year():
+        return balance
+    if not eligible_for_year(employee, year):
+        return None
+    entitled = prorated_entitlement(leave_type.annual_days, employee.hire_date, year)
+    balance, created = grant_balance(employee, leave_type, year, entitled, note=f"{year} entitlement (on demand)")
+    if created:
+        log_action(
+            actor=None,  # system action
+            action="leavebalance.granted",
+            entity="LeaveBalance",
+            entity_id=balance.pk,
+            changes={
+                "employee": employee.pk,
+                "leave_type": leave_type.pk,
+                "year": year,
+                "entitled": str(entitled),
+                "source": "on_demand",
+            },
+            company_id=employee.company_id,
+        )
+    return fetch() if lock else balance
+
+
+def _insufficient(days, available, year) -> BusinessRuleError:
     return BusinessRuleError(
         "insufficient_balance",
-        f"Requested {_fmt(days)} days but only {_fmt(max(available, ZERO))} are available.",
-        fields={"end_date": ["Exceeds available balance."]},
+        f"Requested {_fmt(days)} days from the {year} balance but only {_fmt(max(available, ZERO))} are available.",
+        fields={"end_date": [f"Exceeds the available {year} balance."]},
     )
+
+
+def _request_split(request, add_kind, sub_kind) -> dict[int, Decimal]:
+    """Days the request holds per balance year (D-54), in year order. Within one year: `days`.
+    Across years: from its ledger (`add_kind` − `sub_kind`: reserve − release while pending,
+    deduct − restore once approved), so later steps give back exactly what was taken per year even
+    if a holiday is added afterwards. No ledger at all (a row written outside the service): the
+    calendar split."""
+    if request.start_date.year == request.end_date.year:
+        return {request.start_date.year: request.days}
+    entries = list(request.ledger.values_list("balance__year", "kind", "days"))
+    if not entries:
+        split = working_days_by_year(request.company_id, request.start_date, request.end_date)
+        return {year: Decimal(days) for year, days in split.items()}
+    totals: dict[int, Decimal] = defaultdict(Decimal)
+    for year, kind, days in entries:
+        if kind == add_kind:
+            totals[year] += days
+        elif kind == sub_kind:
+            totals[year] -= days
+    return {year: days for year, days in sorted(totals.items()) if days > 0}
 
 
 # --- request validation & preview (BR-17, BR-18) ---------------------------------------------------
 
 
 def validate_range(start_date: date, end_date: date) -> None:
-    """end ≥ start (BR-18) and one calendar year (D-34): shared by create and preview."""
+    """end ≥ start (BR-18) and nothing past next year (D-54): shared by create and preview.
+    A request may cross 31 Dec (D-54 supersedes D-34)."""
     if end_date < start_date:
         raise _field_error("end_date", "End date must be on or after the start date.")
-    if end_date.year != start_date.year:  # D-34
-        raise _field_error("end_date", "A leave request must start and end in the same calendar year.")
+    last_year = last_request_year()
+    message = f"Leave can only be requested up to the end of {last_year}."
+    if start_date.year > last_year:
+        raise _field_error("start_date", message)
+    if end_date.year > last_year:
+        raise _field_error("end_date", message)
 
 
 def validate_dates(start_date: date, end_date: date, *, allow_past: bool) -> None:
@@ -175,25 +267,39 @@ def validate_dates(start_date: date, end_date: date, *, allow_past: bool) -> Non
 
 
 @dataclass(frozen=True)
-class Preview:
+class YearPreview:
+    year: int
     working_days: int
     available: Decimal | None  # None: the type has no balance (Unpaid)
     enough: bool
 
 
+@dataclass(frozen=True)
+class Preview:
+    working_days: int  # total over all years
+    available: Decimal | None  # sum of the years' available days; None: the type has no balance
+    enough: bool  # every year covers its own part
+    years: tuple[YearPreview, ...]  # per calendar year that has working days, in year order (D-54)
+
+
 def preview(employee: Employee, leave_type: LeaveType, start_date: date, end_date: date) -> Preview:
-    """What a submit would count (BR-17) and whether the balance covers it (BR-19). No writes.
-    Same range rules as create (BR-18, D-34); the past-date rule is left to submit."""
+    """What a submit would count (BR-17) and whether each year's balance covers its part (BR-19,
+    D-54). Same range rules as create (BR-18); the past-date rule is left to submit. Its only write
+    is the lazy grant of a missing current/next-year balance (D-54)."""
     validate_range(start_date, end_date)
     validate_within_employment(employee, end_date)
-    days = working_days(employee.company_id, start_date, end_date)
+    split = working_days_by_year(employee.company_id, start_date, end_date)
+    total = sum(split.values())
     if not leave_type.requires_balance:
-        return Preview(days, None, True)
-    balance = LeaveBalance.objects.filter(
-        employee=employee, leave_type=leave_type, year=start_date.year
-    ).first()
-    available = balance.available if balance else ZERO
-    return Preview(days, available, days <= available)
+        return Preview(total, None, True, tuple(YearPreview(y, d, None, True) for y, d in split.items()))
+    rows = []
+    with transaction.atomic():
+        for year, days in split.items():
+            balance = balance_for(employee, leave_type, year, lock=False)
+            available = balance.available if balance else ZERO
+            rows.append(YearPreview(year, days, available, days <= available))
+    available = sum((row.available for row in rows), ZERO)
+    return Preview(total, available, all(row.enough for row in rows), tuple(rows))
 
 
 def find_overlap(employee: Employee, start_date: date, end_date: date, *, exclude_pk=None):
@@ -246,7 +352,8 @@ def create_request(
         employee = Employee.objects.select_for_update().get(pk=employee.pk)
         ensure_eligible(employee)
         validate_within_employment(employee, end_date)
-        days = Decimal(working_days(employee.company_id, start_date, end_date))
+        split = {y: Decimal(d) for y, d in working_days_by_year(employee.company_id, start_date, end_date).items()}
+        days = sum(split.values(), ZERO)
         if days < 1:
             raise _field_error("end_date", "The selected dates contain no working days.")
         overlap = find_overlap(employee, start_date, end_date)
@@ -257,12 +364,14 @@ def create_request(
                 fields={"start_date": ["Overlaps another leave request."]},
             )
 
-        balance = None
+        reservations = []  # (balance, days) per year, locked in year order (D-54)
         if leave_type.requires_balance:
-            balance = _locked_balance(employee.pk, leave_type.pk, start_date.year)
-            available = balance.available if balance else ZERO
-            if days > available:
-                raise _insufficient(days, available)
+            for year, year_days in split.items():
+                balance = balance_for(employee, leave_type, year, lock=True)
+                available = balance.available if balance else ZERO
+                if year_days > available:
+                    raise _insufficient(year_days, available, year)
+                reservations.append((balance, year_days))
 
         request = LeaveRequest.objects.create(
             company_id=employee.company_id,
@@ -274,10 +383,10 @@ def create_request(
             reason=reason,
             created_by=actor,
         )
-        if balance is not None:
-            balance.pending += days
+        for balance, year_days in reservations:
+            balance.pending += year_days
             balance.save(update_fields=["pending", "updated_at"])
-            _ledger(balance, LedgerKind.RESERVE, days, actor=actor, request=request, note="Leave requested")
+            _ledger(balance, LedgerKind.RESERVE, year_days, actor=actor, request=request, note="Leave requested")
         _audit(
             request,
             actor,
@@ -357,30 +466,32 @@ def approve(request: LeaveRequest, actor, note: str = "", ip=None) -> LeaveReque
                 "invalid_transition", f"LeaveRequest cannot move from '{request.status}' to 'approved'."
             )
         if request.leave_type.requires_balance:
-            balance = _locked_balance(request.employee_id, request.leave_type_id, request.start_date.year)
-            if balance is None:
-                raise _insufficient(request.days, ZERO)
-            new_pending = balance.pending - request.days
-            new_used = balance.used + request.days
-            # The reservation must still be there and the days must still fit (last check before the DB one).
-            if new_pending < 0 or new_used + new_pending > balance.entitled:
-                raise _insufficient(request.days, balance.entitled - balance.used - max(new_pending, ZERO))
-            balance.pending, balance.used = new_pending, new_used
-            balance.save(update_fields=["pending", "used", "updated_at"])
-            _ledger(balance, LedgerKind.RELEASE, request.days, actor=actor, request=request, note="Approved")
-            _ledger(balance, LedgerKind.DEDUCT, request.days, actor=actor, request=request, note="Approved")
+            for year, days in _request_split(request, LedgerKind.RESERVE, LedgerKind.RELEASE).items():
+                balance = _locked_balance(request.employee_id, request.leave_type_id, year)
+                if balance is None:
+                    raise _insufficient(days, ZERO, year)
+                new_pending = balance.pending - days
+                new_used = balance.used + days
+                # The reservation must still be there and the days must still fit (last check before the DB one).
+                if new_pending < 0 or new_used + new_pending > balance.entitled:
+                    raise _insufficient(days, balance.entitled - balance.used - max(new_pending, ZERO), year)
+                balance.pending, balance.used = new_pending, new_used
+                balance.save(update_fields=["pending", "used", "updated_at"])
+                _ledger(balance, LedgerKind.RELEASE, days, actor=actor, request=request, note="Approved")
+                _ledger(balance, LedgerKind.DEDUCT, days, actor=actor, request=request, note="Approved")
         return _decide(request, actor, LeaveStatus.APPROVED, note, ip)
 
 
 def _release_pending(request, actor, note):
     if not request.leave_type.requires_balance:
         return
-    balance = _locked_balance(request.employee_id, request.leave_type_id, request.start_date.year)
-    if balance is None:
-        return
-    balance.pending = max(ZERO, balance.pending - request.days)
-    balance.save(update_fields=["pending", "updated_at"])
-    _ledger(balance, LedgerKind.RELEASE, request.days, actor=actor, request=request, note=note)
+    for year, days in _request_split(request, LedgerKind.RESERVE, LedgerKind.RELEASE).items():
+        balance = _locked_balance(request.employee_id, request.leave_type_id, year)
+        if balance is None:
+            continue
+        balance.pending = max(ZERO, balance.pending - days)
+        balance.save(update_fields=["pending", "updated_at"])
+        _ledger(balance, LedgerKind.RELEASE, days, actor=actor, request=request, note=note)
 
 
 def reject(request: LeaveRequest, actor, note: str = "", ip=None) -> LeaveRequest:
@@ -410,23 +521,29 @@ def cancel(request: LeaveRequest, actor, ip=None) -> LeaveRequest:
                 raise BusinessRuleError(
                     "invalid_transition", "Approved leave can only be cancelled before it starts."
                 )
-            if request.leave_type.requires_balance:
-                balance = _locked_balance(request.employee_id, request.leave_type_id, request.start_date.year)
-                if balance is not None:
-                    balance.used = max(ZERO, balance.used - request.days)
-                    balance.save(update_fields=["used", "updated_at"])
-                    _ledger(balance, LedgerKind.RESTORE, request.days, actor=actor, request=request, note="Cancelled")
+            _restore_used(request, _used_split(request), actor, "Cancelled")
         return transition(request, LeaveStatus.CANCELLED, actor, LEAVE_TRANSITIONS, ip=ip)
 
 
-def _restore_used(request: LeaveRequest, days, actor, note) -> None:
-    if not request.leave_type.requires_balance or days <= 0:
+def _used_split(request: LeaveRequest) -> dict[int, Decimal]:
+    """Days an approved request has deducted per year (D-54); {} for a type without balance."""
+    if not request.leave_type.requires_balance:
+        return {}
+    return _request_split(request, LedgerKind.DEDUCT, LedgerKind.RESTORE)
+
+
+def _restore_used(request: LeaveRequest, by_year: dict[int, Decimal], actor, note) -> None:
+    """used −= days for each year's balance, with a `restore` ledger entry per year."""
+    if not request.leave_type.requires_balance:
         return
-    balance = _locked_balance(request.employee_id, request.leave_type_id, request.start_date.year)
-    if balance is not None:
-        balance.used = max(ZERO, balance.used - days)
-        balance.save(update_fields=["used", "updated_at"])
-        _ledger(balance, LedgerKind.RESTORE, days, actor=actor, request=request, note=note)
+    for year, days in sorted(by_year.items()):
+        if days <= 0:
+            continue
+        balance = _locked_balance(request.employee_id, request.leave_type_id, year)
+        if balance is not None:
+            balance.used = max(ZERO, balance.used - days)
+            balance.save(update_fields=["used", "updated_at"])
+            _ledger(balance, LedgerKind.RESTORE, days, actor=actor, request=request, note=note)
 
 
 def settle_leave_on_exit(employee: Employee, last_day: date, actor, ip=None) -> dict:
@@ -450,10 +567,12 @@ def settle_leave_on_exit(employee: Employee, last_day: date, actor, ip=None) -> 
         elif request.end_date <= last_day:
             continue  # taken within employment: kept as is
         elif request.start_date <= last_day:
-            new_days = Decimal(working_days(request.company_id, request.start_date, last_day))
+            kept = working_days_by_year(request.company_id, request.start_date, last_day)
+            new_days = Decimal(sum(kept.values()))
             if new_days > 0:
                 before = {"end_date": str(request.end_date), "days": str(request.days)}
-                _restore_used(request, request.days - new_days, actor, note)
+                held = _used_split(request)
+                _restore_used(request, {y: d - kept.get(y, 0) for y, d in held.items()}, actor, note)
                 request.end_date, request.days = last_day, new_days
                 request.save(update_fields=["end_date", "days", "updated_at"])
                 _audit(
@@ -469,9 +588,9 @@ def settle_leave_on_exit(employee: Employee, last_day: date, actor, ip=None) -> 
                 )
                 counts["truncated"] += 1
                 continue
-            _restore_used(request, request.days, actor, note)
+            _restore_used(request, _used_split(request), actor, note)
         else:
-            _restore_used(request, request.days, actor, note)
+            _restore_used(request, _used_split(request), actor, note)
         transition(
             request, LeaveStatus.CANCELLED, actor, LEAVE_TRANSITIONS, ip=ip, extra_changes={"reason": "offboarding"}
         )

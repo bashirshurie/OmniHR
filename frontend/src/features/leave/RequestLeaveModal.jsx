@@ -28,15 +28,29 @@ const schema = z
   .refine((v) => !v.start_date || !v.end_date || v.end_date >= v.start_date, {
     path: ['end_date'],
     message: 'End date must be on or after the start date.',
-  })
-  .refine((v) => !v.start_date || !v.end_date || v.start_date.slice(0, 4) === v.end_date.slice(0, 4), {
-    path: ['end_date'],
-    message: 'A request must start and end in the same calendar year (split it into two requests).',
   });
+
+/** D-54: leave can be requested up to 31 Dec of next year (the server enforces it too). */
+const lastRequestDate = (today) => `${Number(today.slice(0, 4)) + 1}-12-31`;
+
+/** One line per calendar year: a request across 31 Dec spends each year's own balance (D-54). */
+function YearSplit({ years }) {
+  return (
+    <ul className="mt-1 list-disc space-y-0.5 pl-5">
+      {years.map((row) => (
+        <li key={row.year}>
+          {row.year}: {plural(row.working_days, 'working day')} from your {row.year} balance —{' '}
+          {row.enough ? `${plural(row.available)} available` : `only ${plural(row.available)} available`}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Live preview (leave-requests/preview/): working days with weekends and holidays excluded
- * (BR-17) and whether the balance covers them (BR-19). The server re-checks on submit.
+ * (BR-17), split per calendar year, and whether each year's balance covers its part (BR-19,
+ * D-54). The server re-checks on submit.
  */
 function PreviewHint({ values }) {
   // Debounce a string, not the object useWatch hands back (a new identity on every render).
@@ -44,7 +58,7 @@ function PreviewHint({ values }) {
   const [leaveType, start, end] = key.split('|');
   const calendar = useCalendar();
   const weekend = calendar.data ? `the weekend (${calendar.data.weekendText})` : 'weekends';
-  const ready = Boolean(leaveType && start && end && end >= start && start.slice(0, 4) === end.slice(0, 4));
+  const ready = Boolean(leaveType && start && end && end >= start);
   const query = useQuery({
     queryKey: [LEAVE_KEYS.preview, leaveType, start, end],
     queryFn: () => leaveRequestsApi.preview({ leave_type: leaveType, start_date: start, end_date: end }),
@@ -64,19 +78,28 @@ function PreviewHint({ values }) {
   }
   if (query.isError) return <Alert tone="warning">{errorMessage(query.error)}</Alert>;
 
-  const { working_days: days, available, enough } = query.data;
+  const { working_days: days, available, enough, years = [] } = query.data;
   if (days < 1) {
     return <Alert tone="warning">These dates contain no working days ({weekend} and public holidays are not counted).</Alert>;
   }
   const counted = `${plural(days, 'working day')} (${weekend} and public holidays not counted).`;
   if (available === null) return <Alert tone="info">{counted} This leave type does not use a balance.</Alert>;
+  if (years.length > 1) {
+    return (
+      <Alert tone={enough ? 'success' : 'danger'} title={enough ? undefined : 'Not enough balance'}>
+        {counted} The request crosses into a new year, so each year uses its own balance:
+        <YearSplit years={years} />
+      </Alert>
+    );
+  }
+  const forYear = years[0] ? ` for ${years[0].year}` : '';
   return enough ? (
     <Alert tone="success">
-      {counted} You have {plural(available)} available — enough.
+      {counted} You have {plural(available)} available{forYear} — enough.
     </Alert>
   ) : (
     <Alert tone="danger" title="Not enough balance">
-      {counted} You only have {plural(available)} available.
+      {counted} You only have {plural(available)} available{forYear}.
     </Alert>
   );
 }
@@ -85,6 +108,7 @@ function PreviewHint({ values }) {
 export default function RequestLeaveModal({ open, onClose, types = [] }) {
   const [banner, setBanner] = useState(null);
   const today = businessDate();
+  const lastDate = lastRequestDate(today);
   const {
     register,
     handleSubmit,
@@ -145,6 +169,7 @@ export default function RequestLeaveModal({ open, onClose, types = [] }) {
             label="Start date"
             required
             min={today}
+            max={lastDate}
             error={errors.start_date?.message}
             {...register('start_date')}
           />
@@ -153,6 +178,7 @@ export default function RequestLeaveModal({ open, onClose, types = [] }) {
             label="End date"
             required
             min={values.start_date || today}
+            max={lastDate}
             error={errors.end_date?.message}
             {...register('end_date')}
           />
