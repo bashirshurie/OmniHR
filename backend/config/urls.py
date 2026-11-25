@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -23,5 +24,6 @@ api_v1 = [
 urlpatterns = [
     path("health/", HealthView.as_view(), name="health"),
     path("api/v1/", include(api_v1)),
-    path("admin/", admin.site.urls),
+    # D-56: never "admin/" (SPA routes live there); prod value is non-guessable, from .env.
+    path(settings.DJANGO_ADMIN_URL, admin.site.urls),
 ]

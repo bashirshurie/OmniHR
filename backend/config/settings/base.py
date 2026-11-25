@@ -147,6 +147,26 @@ X_ACCEL_PREFIX = "/protected-media/"
 # BR-06: CV uploads
 CV_MAX_BYTES = 5 * 1024 * 1024
 
+# Django admin (D-56). Never under /admin/: that prefix belongs to SPA routes (/admin/employees, ...).
+# One path segment with a trailing slash; production sets a non-guessable value (ops-<random>/).
+# Nginx proxies only this prefix to Gunicorn (deploy/admin-nginx.sh renders the location from it).
+# Reserved: prefixes Nginx or the SPA already route elsewhere.
+ADMIN_URL_RESERVED = {"admin", "api", "static", "assets", "health", "media", "protected-media"}
+
+
+def validate_admin_url(value):
+    """Return `value` if it is a usable DJANGO_ADMIN_URL, else raise ImproperlyConfigured."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*/", value):
+        raise ImproperlyConfigured(
+            f"DJANGO_ADMIN_URL must be one path segment with a trailing slash, e.g. 'ops-1a2b3c/', got {value!r}."
+        )
+    if value[:-1].lower() in ADMIN_URL_RESERVED:
+        raise ImproperlyConfigured(f"DJANGO_ADMIN_URL {value!r} collides with a path Nginx or the SPA already uses.")
+    return value
+
+
+DJANGO_ADMIN_URL = validate_admin_url(env("DJANGO_ADMIN_URL", default="django-admin/"))
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Business calendar (A-03, D-08 Approved): Saturday–Thursday, Friday is the weekend.

@@ -46,6 +46,35 @@ manage() { (cd "$APP_DIR/backend" && "$VENV/bin/python" manage.py "$@"); }
 log "manage.py check --deploy"
 manage check --deploy
 
+# D-56: Nginx proxies only DJANGO_ADMIN_URL to Django; /admin/ is an SPA route. The site file includes
+# a snippet rendered from .env. sudo (deploy's password) is asked only when that snippet changes.
+log "Nginx admin location (DJANGO_ADMIN_URL)"
+SITE=/etc/nginx/sites-available/omnihr
+ADMIN_SNIPPET=/etc/nginx/snippets/omnihr-admin.conf
+if ! grep -q 'include /etc/nginx/snippets/omnihr-admin.conf;' "$SITE" || grep -qE '^\s*location /admin/' "$SITE"; then
+  echo "$SITE still proxies /admin/ or lacks the omnihr-admin.conf include — see deploy/README.md (D-56)." >&2
+  exit 1
+fi
+want=$(bash "$DEPLOY_DIR/admin-nginx.sh" "$ENV_FILE")
+if [[ -f $ADMIN_SNIPPET && "$(cat "$ADMIN_SNIPPET")" == "$want" ]]; then
+  echo "unchanged"
+else
+  echo "changed: installing $ADMIN_SNIPPET (sudo asks for deploy's password)"
+  new=$(mktemp); old=$(mktemp)
+  printf '%s\n' "$want" > "$new"
+  had_old=false
+  if [[ -f $ADMIN_SNIPPET ]]; then cp "$ADMIN_SNIPPET" "$old"; had_old=true; fi
+  sudo install -m 644 "$new" "$ADMIN_SNIPPET"
+  if ! sudo nginx -t; then
+    if $had_old; then sudo install -m 644 "$old" "$ADMIN_SNIPPET"; else sudo rm -f "$ADMIN_SNIPPET"; fi
+    rm -f "$new" "$old"
+    echo "nginx -t failed: previous admin snippet restored, nginx not reloaded, nothing deployed." >&2
+    exit 1
+  fi
+  sudo systemctl reload nginx
+  rm -f "$new" "$old"
+fi
+
 log "Frontend build (into dist.new; the live dist/ is not touched)"
 cd "$APP_DIR/frontend"
 rm -rf dist.new dist.old

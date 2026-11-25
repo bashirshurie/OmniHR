@@ -91,16 +91,18 @@ if [[ ! -f $ENV_FILE ]]; then
   log "Generating $ENV_FILE (values not shown)"
   db_password=$(openssl rand -hex 24)
   secret_key=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 64)
+  admin_url="ops-$(openssl rand -hex 8)/"
   umask 077
   # Anchored to the value lines only: a comment must never receive a secret.
   sed -e "s/^SECRET_KEY=__SECRET_KEY__\$/SECRET_KEY=$secret_key/" \
       -e "s/^POSTGRES_PASSWORD=__DB_PASSWORD__\$/POSTGRES_PASSWORD=$db_password/" \
+      -e "s|^DJANGO_ADMIN_URL=__ADMIN_URL__\$|DJANGO_ADMIN_URL=$admin_url|" \
     "$DEPLOY_DIR/env.prod.example" > "$ENV_FILE"
   umask 022
   chown "$APP_USER:$APP_USER" "$ENV_FILE"
   chmod 600 "$ENV_FILE"
   set_role_password "$db_password"   # a new .env always gets a matching role password
-  unset db_password secret_key
+  unset db_password secret_key admin_url
 elif [[ -z $role_exists ]]; then
   db_password=$(grep -E '^POSTGRES_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)
   set_role_password "$db_password"
@@ -128,6 +130,9 @@ fi
 install -d /etc/nginx/snippets
 install -m 644 "$DEPLOY_DIR/nginx/omnihr-security-headers.conf" /etc/nginx/snippets/omnihr-security-headers.conf
 install -m 644 "$DEPLOY_DIR/nginx/omnihr-proxy.conf" /etc/nginx/snippets/omnihr-proxy.conf
+# D-56: admin location from DJANGO_ADMIN_URL in .env (update.sh keeps it in step afterwards).
+bash "$DEPLOY_DIR/admin-nginx.sh" "$ENV_FILE" > /etc/nginx/snippets/omnihr-admin.conf
+chmod 644 /etc/nginx/snippets/omnihr-admin.conf
 ln -sf /etc/nginx/sites-available/omnihr /etc/nginx/sites-enabled/omnihr
 rm -f /etc/nginx/sites-enabled/default
 nginx -t

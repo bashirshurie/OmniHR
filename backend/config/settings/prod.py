@@ -1,10 +1,16 @@
 """Production (single droplet: Nginx → Gunicorn unix socket → Django, D-55). Everything comes from the
 environment (systemd `EnvironmentFile=/srv/omnihr/.env`); SECRET_KEY / POSTGRES_PASSWORD missing → startup fails."""
 
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401,F403
-from .base import env
+from .base import DJANGO_ADMIN_URL, env
 
 DEBUG = False
+
+# D-56: the admin path must be set explicitly and must not be the guessable dev default.
+if not env.str("DJANGO_ADMIN_URL", default="") or DJANGO_ADMIN_URL == "django-admin/":
+    raise ImproperlyConfigured("Set a non-guessable DJANGO_ADMIN_URL in /srv/omnihr/.env, e.g. ops-<random hex>/.")
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS")
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS")
 

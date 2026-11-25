@@ -7,7 +7,8 @@ Internet → Nginx :80/:443 (Let's Encrypt)
             ├── /                 → /srv/omnihr/app/frontend/dist   (SPA, falls back to index.html)
             ├── /static/          → /srv/omnihr/static              (collectstatic)
             ├── /protected-media/ → /srv/omnihr/media  internal     (X-Accel-Redirect from Django)
-            └── /api/ /admin/ /health/ → unix:/run/omnihr/gunicorn.sock
+            ├── /api/ /health/ /<DJANGO_ADMIN_URL> → unix:/run/omnihr/gunicorn.sock
+            └── /admin/…          → SPA (an SPA prefix, never Django — D-56)
 Gunicorn (systemd `omnihr`, 2 workers, user deploy) → Django config.settings.prod
 PostgreSQL 16, localhost only, DB/role `omnihr` (not superuser)
 ```
@@ -21,7 +22,8 @@ PostgreSQL 16, localhost only, DB/role `omnihr` (not superuser)
 | `/srv/omnihr/static`, `/srv/omnihr/media` | static files, private uploads (CVs) |
 
 Files here: `bootstrap.sh` (root, once), `update.sh` (deploy, every release), `backup.sh`, `restore.sh`,
-`nginx/` (site + two snippets), `systemd/omnihr.service`, `env.prod.example`.
+`admin-nginx.sh` (renders the admin location), `nginx/` (site + two snippets), `systemd/omnihr.service`,
+`env.prod.example`.
 All scripts are idempotent and use `set -euo pipefail`.
 
 ## First install
@@ -41,13 +43,30 @@ su - deploy -c 'cd /srv/omnihr/app/backend && set -a && . /srv/omnihr/.env && se
 `bootstrap.sh` installs the nginx site only if `/etc/nginx/sites-available/omnihr` does not exist yet
 (certbot edits it). To change it later, edit the server file by hand and keep `nginx/omnihr.conf` in step.
 
+## Django admin path (D-56)
+
+The SPA owns `/admin/*` (`/admin/employees`, `/admin/offboarding`, …), so the Django admin lives at
+`DJANGO_ADMIN_URL` from `/srv/omnihr/.env` — one segment with a trailing slash, non-guessable
+(bootstrap generates `ops-<16 hex>/`; dev default `django-admin/`, which production refuses).
+Find it with `grep DJANGO_ADMIN_URL /srv/omnihr/.env`; the admin is then `https://omnihr.me/<value>`.
+
+Nginx has no hard-coded admin prefix. The site file contains
+`include /etc/nginx/snippets/omnihr-admin.conf;` and `admin-nginx.sh` renders that snippet
+(`location /<DJANGO_ADMIN_URL> { include …/omnihr-proxy.conf; }`) from `.env`, so the Nginx prefix always
+matches Django. `update.sh` compares it with the installed snippet on every run; only when it differs does it
+`sudo install` it, run `sudo nginx -t` (restoring the old snippet on failure) and `sudo systemctl reload nginx` —
+those three ask for deploy's password (the only NOPASSWD command is `systemctl restart omnihr`).
+`update.sh` refuses to deploy while the site file still has `location /admin/` or lacks the include.
+
+To change the admin path: edit `DJANGO_ADMIN_URL` in `.env`, then run `update.sh` (enter the sudo password).
+
 ## Update (every release)
 
 ```powershell
 ssh deploy@161.35.30.219 "bash /srv/omnihr/app/deploy/update.sh"
 ```
 
-Order: `git pull --ff-only` → pip install → `check --deploy` → frontend build into `dist.new` → **DB backup** →
+Order: `git pull --ff-only` → pip install → `check --deploy` → admin Nginx snippet (sudo only if changed) → frontend build into `dist.new` → **DB backup** →
 `migrate` → `createcachetable` → `collectstatic` → swap `dist.new` → `dist` → restart Gunicorn → `GET /health/` must be 200.
 A failure before the restart leaves the running app and the live `dist/` as they were. It never runs `seed_demo` or `flush`.
 
