@@ -1,14 +1,22 @@
 import axios from 'axios';
 
+/** User-facing wording for failures that carry no message of ours (network, gateway, plain 5xx). */
+export const MESSAGES = {
+  unreachable: "Can't reach OmniHR right now. Check your internet connection and try again.",
+  unavailable: 'OmniHR is temporarily unavailable. Please try again in a minute.',
+  serverError: 'Something went wrong on our side. Please try again.',
+  generic: 'Something went wrong. Please try again.',
+};
+
 const DEFAULT_MESSAGES = {
-  0: 'Cannot reach the server. Check your connection and try again.',
   400: 'Some fields are invalid.',
   401: 'Your session has expired. Please sign in again.',
   403: 'You do not have permission to do this.',
   404: 'Not found.',
   409: 'This action conflicts with the current state.',
-  429: 'Too many requests. Please wait and try again.',
 };
+
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 /** Every API failure in the app is an ApiError shaped like SPEC §8: {status, code, message, fields}. */
 export class ApiError extends Error {
@@ -22,35 +30,72 @@ export class ApiError extends Error {
   }
 }
 
+/** Retry-After as whole seconds: either delta-seconds or an HTTP date (RFC 9110 §10.2.3). */
+export function parseRetryAfter(value, now = Date.now()) {
+  if (value == null || value === '') return null;
+  const text = String(value).trim();
+  if (/^\d+$/.test(text)) return Number.parseInt(text, 10);
+  const date = Date.parse(text);
+  return Number.isFinite(date) ? Math.max(0, Math.ceil((date - now) / 1000)) : null;
+}
+
+export function throttleMessage(retryAfter) {
+  if (!Number.isFinite(retryAfter) || retryAfter <= 0) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+  if (retryAfter >= 120) {
+    return `Too many attempts. Please wait about ${Math.ceil(retryAfter / 60)} minutes and try again.`;
+  }
+  return `Too many attempts. Please wait ${retryAfter} ${retryAfter === 1 ? 'second' : 'seconds'} and try again.`;
+}
+
+/**
+ * True when the failure says nothing about the request itself: the server could not be reached,
+ * is overloaded / restarting, or asked us to slow down. Such errors must never end a session.
+ */
+export function isTransientError(error) {
+  const status = error?.status;
+  return status === 0 || status === 429 || status >= 500;
+}
+
 export function normalizeError(error) {
   if (error instanceof ApiError || axios.isCancel(error)) return error;
 
   const response = error?.response;
+  // No response at all: backend down without a proxy, offline, DNS, CORS, timeout.
   if (!response) {
-    return new ApiError({ status: 0, code: 'network_error', message: DEFAULT_MESSAGES[0] });
+    return new ApiError({ status: 0, code: 'network_error', message: MESSAGES.unreachable });
   }
 
   const { status, data, headers } = response;
-  const retryAfterHeader = Number.parseInt(headers?.['retry-after'], 10);
-  const retryAfter = Number.isFinite(retryAfterHeader) ? retryAfterHeader : null;
-  const body = data?.error;
+  const retryAfter = parseRetryAfter(headers?.['retry-after']);
 
+  // Server-side failures: never show the body (it may be an Nginx HTML page or a debug stack trace).
+  if (GATEWAY_STATUSES.has(status)) {
+    return new ApiError({ status, code: 'service_unavailable', message: MESSAGES.unavailable, retryAfter });
+  }
+  if (status >= 500) {
+    return new ApiError({ status, code: 'server_error', message: MESSAGES.serverError });
+  }
+  if (status === 429) {
+    return new ApiError({ status, code: 'throttled', message: throttleMessage(retryAfter), retryAfter });
+  }
+
+  // Our own error envelope: {"error": {"code", "message", "fields"}} — shown as the server wrote it.
+  const body = data && typeof data === 'object' ? data.error : null;
   if (body && typeof body === 'object') {
     return new ApiError({
       status,
-      code: body.code || 'error',
-      message: body.message || DEFAULT_MESSAGES[status] || 'Something went wrong.',
+      code: typeof body.code === 'string' ? body.code : 'error',
+      message:
+        typeof body.message === 'string' && body.message ? body.message : DEFAULT_MESSAGES[status] || MESSAGES.generic,
       fields: body.fields && typeof body.fields === 'object' ? body.fields : {},
       retryAfter,
     });
   }
 
-  return new ApiError({
-    status,
-    code: status >= 500 ? 'server_error' : 'error',
-    message: DEFAULT_MESSAGES[status] || 'Something went wrong. Please try again.',
-    retryAfter,
-  });
+  // Anything else (HTML error page, empty body, unknown JSON): a fixed message, never the raw body.
+  return new ApiError({ status, code: 'error', message: DEFAULT_MESSAGES[status] || MESSAGES.generic, retryAfter });
 }
 
 /** First message of a field error value (DRF sends lists, sometimes nested). */
@@ -75,5 +120,5 @@ export function applyFieldErrors(error, setError, knownFields) {
   }
   if (leftovers.length) return leftovers.join(' ');
   if (Object.keys(error?.fields ?? {}).length) return null;
-  return error?.message || 'Something went wrong. Please try again.';
+  return error?.message || MESSAGES.generic;
 }

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { normalizeError } from './errors';
+import { isTransientError, normalizeError } from './errors';
 
 /*
  * Access token: in memory only (D-04), never localStorage/sessionStorage.
@@ -96,7 +96,10 @@ api.interceptors.response.use(
       try {
         await refreshSession();
         return api(config);
-      } catch {
+      } catch (refreshError) {
+        // Server unreachable / restarting / throttled: keep the session and report the outage instead.
+        const reason = normalizeError(refreshError);
+        if (isTransientError(reason)) return Promise.reject(reason);
         setAccessToken(null);
         handlers.onAuthFailure();
         return Promise.reject(normalizeError(error));

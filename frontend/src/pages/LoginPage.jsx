@@ -3,7 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { applyFieldErrors } from '../api/errors';
+import { applyFieldErrors, isTransientError } from '../api/errors';
 import { useAuth } from '../auth/AuthProvider';
 import Button from '../components/ui/Button';
 import FormField from '../components/ui/FormField';
@@ -24,15 +24,8 @@ function safeRedirect(location) {
   return path.startsWith('/') && !path.startsWith('//') && path !== '/login' ? path : '/';
 }
 
-function throttleMessage(error) {
-  const seconds = error.retryAfter ?? Number.parseInt(error.message.match(/(\d+)\s*second/)?.[1], 10);
-  return Number.isFinite(seconds)
-    ? `Too many sign-in attempts. Please wait ${seconds} seconds and try again.`
-    : 'Too many sign-in attempts. Please wait a minute and try again.';
-}
-
 export default function LoginPage() {
-  const { status, user, login } = useAuth();
+  const { status, user, login, bootError, retryBootstrap } = useAuth();
   const location = useLocation();
   const [banner, setBanner] = useState(null); // {tone: 'warning' | 'danger', message}
 
@@ -43,7 +36,7 @@ export default function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm({ resolver: zodResolver(schema), defaultValues: { email: '', password: '' } });
 
-  if (status === 'loading') return <SplashScreen />;
+  if (status === 'loading') return <SplashScreen error={bootError} onRetry={retryBootstrap} />;
   if (status === 'authenticated') {
     return <Navigate to={user.must_change_password ? '/change-password' : safeRedirect(location)} replace />;
   }
@@ -53,8 +46,9 @@ export default function LoginPage() {
     try {
       await login(values.email, values.password);
     } catch (error) {
-      if (error.status === 429 || error.code === 'throttled') {
-        setBanner({ tone: 'warning', message: throttleMessage(error) });
+      if (isTransientError(error)) {
+        // Unreachable, unavailable, throttled or 5xx: the wording is set centrally in normalizeError.
+        setBanner({ tone: error.code === 'server_error' ? 'danger' : 'warning', message: error.message });
       } else if (error.code === 'invalid_credentials') {
         setError('password', { type: 'server', message: 'Invalid email or password.' }, { shouldFocus: true });
       } else {

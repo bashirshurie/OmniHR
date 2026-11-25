@@ -1,3 +1,5 @@
+import { isTransientError, MESSAGES } from '../../api/errors';
+
 /**
  * Clear wording for the error codes (SPEC §4 failure column: recruitment F01–F05, leave/attendance F08–F09,
  * payroll F10, reviews / offboarding F11–F12).
@@ -40,20 +42,10 @@ const LEAD_IN = {
 // interview_not_started (D-26): the server message names the start time; email_in_use names the email.
 const SERVER_FIRST = new Set(['email_in_use', 'offer_not_allowed', 'offer_expired', 'invalid_file', 'interview_not_started']);
 
-export function throttleMessage(error) {
-  const seconds = error?.retryAfter;
-  if (Number.isFinite(seconds)) {
-    const minutes = Math.ceil(seconds / 60);
-    return seconds >= 120
-      ? `Too many attempts. Please try again in about ${minutes} minutes.`
-      : `Too many attempts. Please try again in ${seconds} seconds.`;
-  }
-  return 'Too many attempts. Please wait a while and try again.';
-}
-
 export function errorMessage(error) {
-  if (!error) return 'Something went wrong. Please try again.';
-  if (error.status === 429 || error.code === 'throttled') return throttleMessage(error);
+  if (!error) return MESSAGES.generic;
+  // Network / gateway / 5xx / 429 already carry the final wording from normalizeError.
+  if (isTransientError(error)) return error.message || MESSAGES.generic;
   if (error.code === 'offer_expired') {
     return `${error.message} The application has been rejected (offer expired).`;
   }
@@ -62,5 +54,5 @@ export function errorMessage(error) {
   if (FRIENDLY[error.code]) return FRIENDLY[error.code];
   if (error.status === 404) return FRIENDLY.not_found;
   if (error.status === 403) return FRIENDLY.forbidden;
-  return error.message || 'Something went wrong. Please try again.';
+  return error.message || MESSAGES.generic;
 }
