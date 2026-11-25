@@ -31,7 +31,7 @@ ssh root@161.35.30.219
 apt-get update && apt-get install -y git
 git clone https://github.com/bashirshurie/OmniHR.git /srv/omnihr/app     # private repo: deploy key + SSH URL
 bash /srv/omnihr/app/deploy/bootstrap.sh        # packages, Node 20, swap, UFW, user deploy, PostgreSQL, .env, systemd, nginx, cron
-passwd deploy                                    # needed for general `sudo` as deploy (deploy-script commands are NOPASSWD)
+passwd deploy                                    # sudo password for deploy (only `systemctl restart omnihr` is NOPASSWD)
 su - deploy -c 'HEALTH_URL=http://omnihr.me/health/ bash /srv/omnihr/app/deploy/update.sh'
 certbot --nginx -d omnihr.me -d www.omnihr.me --redirect --agree-tos -m <email> -n
 certbot renew --dry-run

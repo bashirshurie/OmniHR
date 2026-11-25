@@ -56,10 +56,10 @@ install -d -m 700 -o "$APP_USER" -g "$APP_USER" "/home/$APP_USER/.ssh"
 if [[ -f /root/.ssh/authorized_keys ]]; then
   install -m 600 -o "$APP_USER" -g "$APP_USER" /root/.ssh/authorized_keys "/home/$APP_USER/.ssh/authorized_keys"
 fi
-# Only what the deploy scripts need runs without a password (general sudo needs `passwd deploy`).
+# Only update.sh's restart runs without a password; everything else (restore.sh's stop/start and
+# createdb, any dropdb) asks for deploy's password (`passwd deploy`).
 cat > /etc/sudoers.d/omnihr <<EOF
-$APP_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart omnihr, /usr/bin/systemctl stop omnihr, /usr/bin/systemctl start omnihr, /usr/bin/systemctl status omnihr
-$APP_USER ALL=(postgres) NOPASSWD: /usr/bin/createdb, /usr/bin/dropdb
+$APP_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart omnihr
 EOF
 chmod 440 /etc/sudoers.d/omnihr
 visudo -cf /etc/sudoers.d/omnihr >/dev/null
