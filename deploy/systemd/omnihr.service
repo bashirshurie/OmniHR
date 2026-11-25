@@ -1,0 +1,36 @@
+# /etc/systemd/system/omnihr.service — Gunicorn for OmniHR (installed by bootstrap.sh)
+[Unit]
+Description=OmniHR (Gunicorn + Django)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=deploy
+Group=www-data
+WorkingDirectory=/srv/omnihr/app/backend
+EnvironmentFile=/srv/omnihr/.env
+Environment=DJANGO_SETTINGS_MODULE=config.settings.prod
+Environment=PYTHONUNBUFFERED=1
+RuntimeDirectory=omnihr
+RuntimeDirectoryMode=0750
+ExecStart=/srv/omnihr/venv/bin/gunicorn config.wsgi:application \
+    --workers 2 \
+    --timeout 60 \
+    --bind unix:/run/omnihr/gunicorn.sock \
+    --umask 007 \
+    --access-logfile - \
+    --error-logfile -
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=always
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=30
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

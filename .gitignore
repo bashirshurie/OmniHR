@@ -17,9 +17,14 @@ backend/staticfiles/
 .env.*
 !.env.example
 
+# Database dumps (backups live in /srv/omnihr/backups, never in git)
+*.dump
+
 # Node
 node_modules/
 frontend/dist/
+frontend/dist.new/
+frontend/dist.old/
 
 # OS / IDE
 .DS_Store
