@@ -92,7 +92,9 @@ if [[ ! -f $ENV_FILE ]]; then
   db_password=$(openssl rand -hex 24)
   secret_key=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 64)
   umask 077
-  sed -e "s/__SECRET_KEY__/$secret_key/" -e "s/__DB_PASSWORD__/$db_password/" \
+  # Anchored to the value lines only: a comment must never receive a secret.
+  sed -e "s/^SECRET_KEY=__SECRET_KEY__\$/SECRET_KEY=$secret_key/" \
+      -e "s/^POSTGRES_PASSWORD=__DB_PASSWORD__\$/POSTGRES_PASSWORD=$db_password/" \
     "$DEPLOY_DIR/env.prod.example" > "$ENV_FILE"
   umask 022
   chown "$APP_USER:$APP_USER" "$ENV_FILE"
