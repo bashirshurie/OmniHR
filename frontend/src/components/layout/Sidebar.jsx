@@ -3,10 +3,16 @@ import logoOnDark from '../../assets/brand/omniteckno-logo-on-dark.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { menuForRole } from '../../config/navigation';
 import { cx } from '../../lib/cx';
-import { CloseIcon, ExternalIcon } from '../ui/icons';
+import { CloseIcon, ExternalIcon, NAV_ICONS } from '../ui/icons';
 
 const itemBase =
   'relative flex items-center justify-between gap-3 rounded-omni px-3 py-2 text-sm transition-colors';
+
+/** 16px icon before a menu label; inherits the label colour (blue when active). */
+function ItemIcon({ name }) {
+  const Glyph = NAV_ICONS[name];
+  return Glyph ? <Glyph className="h-4 w-4 shrink-0" /> : null;
+}
 
 function navItemClass({ isActive }) {
   return cx(
@@ -43,13 +49,17 @@ export default function Sidebar({ onClose }) {
         )}
       </div>
 
-      <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-4">
-        {groups.map((group) => (
-          <div key={group.label} className="mb-5 last:mb-0">
-            <p className="px-3 pb-1.5 text-xs font-semibold uppercase tracking-wider text-white/60">
+      <nav aria-label="Main" className="sidebar-scroll flex-1 overflow-y-auto px-3 py-4">
+        {groups.map((group, index) => (
+          <div key={group.label} className="mt-4 border-t border-navy-border pt-4 first:mt-0 first:border-t-0 first:pt-0">
+            {/* Group heading: plain text, not focusable, no hover state. */}
+            <p
+              id={`nav-group-${index}`}
+              className="cursor-default px-3 pb-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.12em] text-white/50 select-none"
+            >
               {group.label}
             </p>
-            <ul className="space-y-0.5">
+            <ul aria-labelledby={`nav-group-${index}`} className="space-y-0.5">
               {group.items.map((item) => (
                 <li key={item.to}>
                   {item.external ? (
@@ -59,13 +69,19 @@ export default function Sidebar({ onClose }) {
                       rel="noopener noreferrer"
                       className={cx(itemBase, 'text-white/80 hover:bg-white/5 hover:text-white')}
                     >
-                      <span>{item.label}</span>
+                      <span className="flex items-center gap-3">
+                        <ItemIcon name={item.icon} />
+                        <span>{item.label}</span>
+                      </span>
                       <ExternalIcon className="h-4 w-4 opacity-70" />
                       <span className="sr-only">(opens in a new tab)</span>
                     </a>
                   ) : (
                     <NavLink to={item.to} end={item.to === '/'} className={navItemClass}>
-                      {item.label}
+                      <span className="flex items-center gap-3">
+                        <ItemIcon name={item.icon} />
+                        <span>{item.label}</span>
+                      </span>
                     </NavLink>
                   )}
                 </li>
