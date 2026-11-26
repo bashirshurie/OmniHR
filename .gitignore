@@ -25,6 +25,7 @@ node_modules/
 frontend/dist/
 frontend/dist.new/
 frontend/dist.old/
+frontend/coverage/
 
 # OS / IDE
 .DS_Store
@@ -35,3 +36,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+docs/prompts/
+CLAUDE.md

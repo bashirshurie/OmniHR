@@ -91,7 +91,7 @@ applications. Existing records are never overwritten. CVs are stored privately u
 | http://localhost:8000/health/             | `{"status":"ok","db":"ok"}` (real DB ping) |
 | http://localhost:8000/api/v1/docs/        | Swagger UI                                 |
 | http://localhost:8000/api/v1/schema/      | OpenAPI schema                             |
-| http://localhost:8000/admin/              | Django admin (needs `is_staff`)            |
+| http://localhost:8000/django-admin/       | Django admin (needs `is_staff`; path = `DJANGO_ADMIN_URL`, D-56) |
 
 To try authenticated endpoints in Swagger, call `POST /api/v1/auth/login/`, copy `access`, click
 **Authorize** and paste the token.

@@ -1,6 +1,7 @@
 # OmniHR — deployment runbook
 
 Single DigitalOcean droplet (FRA1, Ubuntu 24.04, 1 GB + 2 GB swap), `https://omnihr.me` (D-55).
+Full step-by-step guide for reproducing the server: [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 ```
 Internet → Nginx :80/:443 (Let's Encrypt)
@@ -29,7 +30,7 @@ All scripts are idempotent and use `set -euo pipefail`.
 ## First install
 
 ```bash
-ssh root@161.35.30.219
+ssh root@<server-ip>
 apt-get update && apt-get install -y git
 git clone https://github.com/bashirshurie/OmniHR.git /srv/omnihr/app     # private repo: deploy key + SSH URL
 bash /srv/omnihr/app/deploy/bootstrap.sh        # packages, Node 20, swap, UFW, user deploy, PostgreSQL, .env, systemd, nginx, cron
@@ -63,7 +64,7 @@ To change the admin path: edit `DJANGO_ADMIN_URL` in `.env`, then run `update.sh
 ## Update (every release)
 
 ```powershell
-ssh deploy@161.35.30.219 "bash /srv/omnihr/app/deploy/update.sh"
+ssh deploy@<server-ip> "bash /srv/omnihr/app/deploy/update.sh"
 ```
 
 Order: `git pull --ff-only` → pip install → `check --deploy` → admin Nginx snippet (sudo only if changed) → frontend build into `dist.new` → **DB backup** →
@@ -88,7 +89,7 @@ sudo -u postgres dropdb omnihr_restore_test                 # after a drill
 ```
 
 Cron (`/etc/cron.d/omnihr`) runs `backup.sh` daily at 02:30 EAT. Backups live on the droplet only — copy one off
-the server (`scp deploy@161.35.30.219:/srv/omnihr/backups/<file> .`) before risky changes.
+the server (`scp deploy@<server-ip>:/srv/omnihr/backups/<file> .`) before risky changes.
 
 ## Rollback
 
