@@ -9,16 +9,35 @@ import Modal, { ModalActions } from '../../components/ui/Modal';
 import { useApiAction } from '../../hooks/useApiAction';
 import { showFormError } from './formErrors';
 
-const schema = z.object({
-  reason: z.string().trim().min(1, 'A reason is required.').max(2000, 'At most 2000 characters.'),
-});
+export function reasonSchema({ minLength = 1, maxLength = 2000 } = {}) {
+  return z.object({
+    reason: z
+      .string()
+      .trim()
+      .min(1, 'A reason is required.')
+      .min(minLength, `At least ${minLength} characters.`)
+      .max(maxLength, `At most ${maxLength} characters.`),
+  });
+}
 
 /**
  * "Reject with reason" dialog. `action(reason)` performs the request; success toast and query
- * refresh come from useApiAction.
+ * refresh come from useApiAction. `minLength` / `maxLength` follow the server's rule for the reason.
  */
-export default function ReasonModal({ open, onClose, title, description, label = 'Reason', confirmLabel, success, action }) {
+export default function ReasonModal({
+  open,
+  onClose,
+  title,
+  description,
+  label = 'Reason',
+  confirmLabel,
+  success,
+  action,
+  minLength = 1,
+  maxLength = 2000,
+}) {
   const [banner, setBanner] = useState(null);
+  const [schema] = useState(() => reasonSchema({ minLength, maxLength }));
   const {
     register,
     handleSubmit,

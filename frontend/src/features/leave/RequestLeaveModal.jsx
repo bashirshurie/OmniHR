@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
-import { z } from 'zod';
 import { LEAVE_KEYS, leaveRequestsApi } from '../../api/leave';
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
@@ -14,24 +13,11 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { businessDate } from '../../lib/format';
 import { showFormError } from '../recruitment/formErrors';
 import { errorMessage } from '../recruitment/messages';
+import { lastRequestDate, leaveRequestSchema } from './leaveSchema';
 import { plural, useCalendar } from './lookups';
 
 const FIELDS = ['leave_type', 'start_date', 'end_date', 'reason'];
 
-const schema = z
-  .object({
-    leave_type: z.string().min(1, 'Choose a leave type.'),
-    start_date: z.string().min(1, 'Choose a start date.'),
-    end_date: z.string().min(1, 'Choose an end date.'),
-    reason: z.string().max(2000, 'At most 2000 characters.'),
-  })
-  .refine((v) => !v.start_date || !v.end_date || v.end_date >= v.start_date, {
-    path: ['end_date'],
-    message: 'End date must be on or after the start date.',
-  });
-
-/** D-54: leave can be requested up to 31 Dec of next year (the server enforces it too). */
-const lastRequestDate = (today) => `${Number(today.slice(0, 4)) + 1}-12-31`;
 
 /** One line per calendar year: a request across 31 Dec spends each year's own balance (D-54). */
 function YearSplit({ years }) {
@@ -109,6 +95,7 @@ export default function RequestLeaveModal({ open, onClose, types = [] }) {
   const [banner, setBanner] = useState(null);
   const today = businessDate();
   const lastDate = lastRequestDate(today);
+  const [schema] = useState(() => leaveRequestSchema({ today }));
   const {
     register,
     handleSubmit,

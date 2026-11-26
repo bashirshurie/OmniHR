@@ -1,4 +1,4 @@
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
@@ -75,14 +75,17 @@ export function ReportTable({ caption, columns, rows, footer, rowKey = (row, i) 
 }
 
 /**
- * Bar chart with the brand series colours (max two series, see chartTheme). Hover tooltip, a
- * legend for two series, recessive grid, 4px rounded data ends, a 2px gap between bars, and a
- * "Show as table" view underneath (identity and values never depend on colour alone).
+ * Bar chart with the chart palette (chartColors.js, D-59). Hover tooltip, a legend for two series,
+ * recessive grid, 4px rounded data ends, a 2px gap between bars, and a "Show as table" view
+ * underneath (identity and values never depend on colour alone).
  *
- * series: [{ key, label }] · format(value) for axis / tooltip / table · xFormat(category).
+ * series: [{ key, label, color? }] — color overrides the i-th palette colour (e.g. a status token).
+ * colorOf(row): single series only — one colour per category (stable via categoryColors), the
+ * category is named on the axis so no legend is needed.
+ * format(value) for axis / tooltip / table · xFormat(category).
  * layout 'vertical' = horizontal bars (long category names, funnels).
  */
-export function BarChartBox({ data, xKey, xLabel, xFormat = (v) => v, series, format = (v) => v, axisFormat, layout = 'horizontal', height = 280, title }) {
+export function BarChartBox({ data, xKey, xLabel, xFormat = (v) => v, series, format = (v) => v, axisFormat, layout = 'horizontal', height = 280, title, colorOf }) {
   const theme = chartTheme();
   const horizontalBars = layout === 'vertical';
   const tick = { fill: theme.axis, fontSize: 12 };
@@ -141,11 +144,13 @@ export function BarChartBox({ data, xKey, xLabel, xFormat = (v) => v, series, fo
                 key={s.key}
                 dataKey={s.key}
                 name={s.label}
-                fill={theme.series[i]}
+                fill={s.color ?? theme.series[i]}
                 radius={horizontalBars ? [0, 4, 4, 0] : [4, 4, 0, 0]}
                 maxBarSize={horizontalBars ? 22 : 36}
                 isAnimationActive={false}
-              />
+              >
+                {colorOf && series.length === 1 && rows.map((row) => <Cell key={String(row[xKey])} fill={colorOf(row)} />)}
+              </Bar>
             ))}
           </BarChart>
         </ResponsiveContainer>

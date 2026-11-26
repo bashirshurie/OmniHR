@@ -13,6 +13,7 @@ const FRIENDLY = {
   interviewer_conflict:
     'The interviewer already has another interview at that time. Choose a different time or interviewer.',
   job_not_editable: 'Only draft requisitions can be edited or deleted.',
+  interview_not_editable: 'Only scheduled interviews can be rescheduled or changed. The page has been refreshed.',
   department_in_use: 'This department is still used by jobs or employees and cannot be deleted.',
   invalid_transition: 'This action is not possible in the current status. The page has been refreshed.',
   not_found: 'This record no longer exists or you do not have access to it.',

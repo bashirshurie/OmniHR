@@ -42,4 +42,6 @@ export const employeesApi = {
 export const onboardingApi = {
   list: (params) => api.get('onboarding-tasks/', { params }).then(data),
   complete: (id) => api.post(`onboarding-tasks/${id}/complete/`).then(data),
+  /** HR only (D-58): re-open a completed task; reason ≥ 5 characters. */
+  reopen: (id, reason) => api.post(`onboarding-tasks/${id}/reopen/`, { reason }).then(data),
 };

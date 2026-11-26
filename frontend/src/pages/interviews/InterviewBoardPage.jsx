@@ -67,7 +67,7 @@ function isLink(value) {
   return /^https?:\/\//i.test(value ?? '');
 }
 
-function InterviewCard({ interview, permissions, now, onComplete, onConfirm }) {
+function InterviewCard({ interview, permissions, now, onComplete, onConfirm, onReschedule }) {
   const scheduled = interview.status === 'scheduled';
   // D-26: complete / no-show only once the interview has started; the server enforces it too.
   const started = now >= new Date(interview.scheduled_at).getTime();
@@ -122,6 +122,11 @@ function InterviewCard({ interview, permissions, now, onComplete, onConfirm }) {
           <span className="text-xs text-muted">Can be completed from {formatTime(interview.scheduled_at)}</span>
         )}
         {scheduled && permissions.canManage && (
+          <Button size="sm" variant="secondary" onClick={() => onReschedule(interview)}>
+            Reschedule
+          </Button>
+        )}
+        {scheduled && permissions.canManage && (
           <Button size="sm" variant="secondary" onClick={() => onConfirm({ name: 'cancel', interview })}>
             Cancel
           </Button>
@@ -143,6 +148,7 @@ export default function InterviewBoardPage() {
   const [pageState, setPageState] = useState({ key: '', page: 1 });
   const [scheduling, setScheduling] = useState(false);
   const [completing, setCompleting] = useState(null);
+  const [rescheduling, setRescheduling] = useState(null);
   const [confirm, setConfirm] = useState(null); // {name, interview}
 
   const interviewers = useInterviewers();
@@ -264,6 +270,7 @@ export default function InterviewBoardPage() {
                     now={now}
                     onComplete={setCompleting}
                     onConfirm={setConfirm}
+                    onReschedule={setRescheduling}
                   />
                 ))}
               </ul>
@@ -298,6 +305,12 @@ export default function InterviewBoardPage() {
       </div>
 
       <ScheduleInterviewModal open={scheduling} onClose={() => setScheduling(false)} />
+      <ScheduleInterviewModal
+        key={rescheduling?.id ?? 'none'}
+        open={Boolean(rescheduling)}
+        interview={rescheduling}
+        onClose={() => setRescheduling(null)}
+      />
       <CompleteInterviewModal key={completing?.id ?? 'none'} interview={completing} onClose={() => setCompleting(null)} />
       <ConfirmDialog
         open={Boolean(dialog)}

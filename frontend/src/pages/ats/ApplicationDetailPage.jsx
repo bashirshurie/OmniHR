@@ -70,6 +70,18 @@ function statusEventLabel({ to_status: to, reason, actor_name: actor }) {
   return actor ? `${label} by ${actor}` : label;
 }
 
+const CHANGED_FIELD_LABELS = { interviewer: 'interviewer', duration_min: 'duration', mode: 'mode', location: 'location' };
+
+/** "Interview rescheduled from 1 Dec 2026, 10:00 to 2 Dec 2026, 14:00 by Amina" (D-57). */
+function interviewChangeLabel({ scheduled_at: moved, changed = [], actor_name: actor }) {
+  const others = changed.filter((field) => field !== 'scheduled_at').map((field) => CHANGED_FIELD_LABELS[field] ?? humanize(field));
+  let label = moved
+    ? `Interview rescheduled from ${formatDateTime(moved[0])} to ${formatDateTime(moved[1])}`
+    : `Interview updated: ${others.join(', ') || 'details'} changed`;
+  if (moved && others.length) label += ` (${others.join(', ')} changed)`;
+  return actor ? `${label} by ${actor}` : label;
+}
+
 function timelineEvents(app) {
   const events = [{ at: app.created_at, label: `Applied via ${humanize(app.source)}` }];
   for (const interview of app.interviews ?? []) {
@@ -78,6 +90,10 @@ function timelineEvents(app) {
       label: `Interview with ${interview.interviewer_name} (${modeLabel(interview.mode)})`,
       status: interview.status,
     });
+  }
+  // Reschedules / edits of those interviews from the audit log (D-57).
+  for (const change of app.interview_history ?? []) {
+    events.push({ at: change.at, label: interviewChangeLabel(change) });
   }
   const offer = app.offer;
   if (offer) {
@@ -238,6 +254,7 @@ function ScorePanel({ app }) {
 
 function InterviewsPanel({ app }) {
   const [scheduling, setScheduling] = useState(false);
+  const [rescheduling, setRescheduling] = useState(null);
   const canSchedule = ACTIVE_STAGES.includes(app.status);
   return (
     <Card
@@ -261,7 +278,14 @@ function InterviewsPanel({ app }) {
                   {interview.rating ? ` · Rating ${interview.rating}/5` : ''}
                 </p>
               </div>
-              <StatusBadge status={interview.status} />
+              <div className="flex items-center gap-2">
+                <StatusBadge status={interview.status} />
+                {interview.status === 'scheduled' && canSchedule && (
+                  <Button size="sm" variant="secondary" onClick={() => setRescheduling(interview)}>
+                    Reschedule
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -277,6 +301,12 @@ function InterviewsPanel({ app }) {
         </Link>
       </p>
       <ScheduleInterviewModal open={scheduling} onClose={() => setScheduling(false)} applicationId={app.id} />
+      <ScheduleInterviewModal
+        key={rescheduling?.id ?? 'none'}
+        open={Boolean(rescheduling)}
+        interview={rescheduling && { ...rescheduling, application: app.id, candidate_name: app.candidate?.full_name }}
+        onClose={() => setRescheduling(null)}
+      />
     </Card>
   );
 }

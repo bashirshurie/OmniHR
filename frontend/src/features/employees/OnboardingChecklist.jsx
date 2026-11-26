@@ -1,16 +1,18 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { onboardingApi, PEOPLE_KEYS } from '../../api/employees';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { CheckCircleIcon } from '../../components/ui/icons';
+import ReasonModal from '../recruitment/ReasonModal';
 import { useApiAction } from '../../hooks/useApiAction';
 import { cx } from '../../lib/cx';
 import { businessDate, formatDate, formatDateTime } from '../../lib/format';
 import { OWNER_GROUPS } from './constants';
 import OnboardingProgress from './OnboardingProgress';
 
-function TaskRow({ task, today, onComplete, completing }) {
+function TaskRow({ task, today, onComplete, completing, onReopen }) {
   const overdue = !task.is_done && task.due_date < today;
   return (
     <li
@@ -55,6 +57,11 @@ function TaskRow({ task, today, onComplete, completing }) {
           Complete
         </Button>
       )}
+      {task.can_reopen && (
+        <Button size="sm" variant="secondary" onClick={() => onReopen(task)} className="self-start sm:self-auto">
+          Reopen
+        </Button>
+      )}
     </li>
   );
 }
@@ -63,6 +70,8 @@ function TaskRow({ task, today, onComplete, completing }) {
  * Onboarding checklist of one employee, grouped by owner (HR / Manager / Employee).
  * The Complete button follows the server's `can_complete`; the server stays the authority (403 → toast).
  * Completing refetches the employee too, so the status badge turns Active without a reload (BR-15).
+ * HR can re-open a completed task with a reason (D-58, `can_reopen` from the server); the employee's
+ * status does not change, only the progress.
  */
 export default function OnboardingChecklist({ employee, title = 'Onboarding checklist' }) {
   const today = businessDate();
@@ -78,12 +87,18 @@ export default function OnboardingChecklist({ employee, title = 'Onboarding chec
         : `“${task.title}” completed.`,
   });
 
+  const [reopening, setReopening] = useState(null);
+  // A re-opened required task (D-58) puts an active employee's onboarding back in progress.
+  const progress = employee.onboarding;
+  const inProgress =
+    employee.status === 'onboarding' ||
+    (employee.status === 'active' && progress && progress.required_done < progress.required_total);
   const tasks = query.data?.results ?? [];
 
   return (
     <Card
       title={title}
-      actions={employee.status === 'onboarding' ? <StatusBadge status="onboarding" label="In progress" /> : null}
+      actions={inProgress ? <StatusBadge status="onboarding" label="In progress" /> : null}
     >
       <OnboardingProgress progress={employee.onboarding} />
 
@@ -128,6 +143,7 @@ export default function OnboardingChecklist({ employee, title = 'Onboarding chec
                       today={today}
                       onComplete={(t) => complete.mutate(t)}
                       completing={complete.isPending && complete.variables?.id === task.id}
+                      onReopen={setReopening}
                     />
                   ))}
                 </ul>
@@ -136,6 +152,23 @@ export default function OnboardingChecklist({ employee, title = 'Onboarding chec
           })}
         </div>
       )}
+      <ReasonModal
+        key={reopening?.id ?? 'none'}
+        open={Boolean(reopening)}
+        onClose={() => setReopening(null)}
+        title="Reopen this task?"
+        description={
+          reopening
+            ? `“${reopening.title}” goes back to open and the onboarding progress drops. The employee's status does not change. The reason is kept in the audit log.`
+            : undefined
+        }
+        label="Reason"
+        confirmLabel="Reopen task"
+        minLength={5}
+        maxLength={500}
+        success={(task) => `“${task.title}” reopened.`}
+        action={(reason) => onboardingApi.reopen(reopening.id, reason)}
+      />
     </Card>
   );
 }

@@ -159,6 +159,7 @@ class OnboardingTaskSerializer(serializers.ModelSerializer):
     )
     is_done = serializers.BooleanField(read_only=True)
     can_complete = serializers.SerializerMethodField()
+    can_reopen = serializers.SerializerMethodField()
 
     class Meta:
         model = OnboardingTask
@@ -177,6 +178,7 @@ class OnboardingTaskSerializer(serializers.ModelSerializer):
             "completed_by",
             "completed_by_name",
             "can_complete",
+            "can_reopen",
             "created_at",
             "updated_at",
         ]
@@ -185,3 +187,11 @@ class OnboardingTaskSerializer(serializers.ModelSerializer):
     def get_can_complete(self, obj) -> bool:
         viewer = _viewer(self)
         return viewer is not None and not obj.is_done and services.can_complete(viewer, obj)
+
+    def get_can_reopen(self, obj) -> bool:
+        viewer = _viewer(self)
+        return viewer is not None and services.can_reopen(viewer, obj)
+
+
+class OnboardingTaskReopenSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500, allow_blank=True, trim_whitespace=True)

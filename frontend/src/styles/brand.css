@@ -31,6 +31,21 @@
   --omni-danger: #B91C1C;
   --omni-info: var(--omni-blue-600);
 
+  /* Categorical chart palette (D-59), fixed order — never cycled; a 9th category uses
+   * --omni-chart-other. Starts with OmniTeckno blue. Validated with the dataviz palette checker on
+   * white: lightness band, chroma floor, adjacent-pair CVD ΔE ≥ 9.2 (deutan/tritan), normal-vision
+   * ΔE ≥ 19, every colour ≥ 3:1 on white. No red; status meaning keeps the status tokens above.
+   * Not every pair is CVD-distinct, so category bars are always named on the axis and in the table. */
+  --omni-chart-1: #0077B6;     /* blue (= --omni-blue-600) */
+  --omni-chart-2: #E0692A;     /* orange */
+  --omni-chart-3: #00957E;     /* teal */
+  --omni-chart-4: #B88200;     /* ochre */
+  --omni-chart-5: #CF4C86;     /* magenta */
+  --omni-chart-6: #3B8F2E;     /* green */
+  --omni-chart-7: #6A4CE2;     /* violet */
+  --omni-chart-8: #0098D9;     /* sky (a deeper --omni-blue) */
+  --omni-chart-other: #8A93A3; /* "Other" / beyond 8 categories */
+
   /* Typography — standard system font stack (decision: no custom web font) */
   --omni-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 

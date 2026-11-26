@@ -97,7 +97,8 @@ class Employee(TenantModel):
 
 
 class OnboardingTask(TenantModel):
-    """One checklist item (F06). Open while completed_at is null; cannot be re-opened."""
+    """One checklist item (F06). Open while completed_at is null; HR can re-open a completed one
+    (D-58, reason in the audit log)."""
 
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="onboarding_tasks")
     title = models.CharField(max_length=150)

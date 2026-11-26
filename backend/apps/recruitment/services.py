@@ -569,15 +569,19 @@ def schedule_interview(*, application: Application, actor, data: dict, ip=None) 
 
 
 def _ensure_scheduled(interview: Interview) -> None:
+    """D-57: only a `scheduled` interview can be edited / rescheduled or deleted (409 otherwise)."""
     if interview.status != InterviewStatus.SCHEDULED:
         raise BusinessRuleError(
-            "invalid_transition",
+            "interview_not_editable",
             f"Only scheduled interviews can be changed; this one is '{interview.status}'.",
         )
 
 
 def update_interview(*, interview: Interview, actor, data: dict, ip=None) -> Interview:
-    """Reschedule / edit while `scheduled`; time, interviewer and overlap are checked again."""
+    """Reschedule / edit while `scheduled` (D-57): the same rules as scheduling — future time,
+    active HR/HM interviewer of the company (D-18), no overlap (BR-08, D-19). The audit entry
+    `interview.updated` holds {field: [old, new]} and feeds the application's
+    `interview_history` timeline."""
     with transaction.atomic():
         locked = (
             Interview.objects.select_for_update().select_related("application").get(pk=interview.pk)

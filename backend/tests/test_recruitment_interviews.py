@@ -1,7 +1,7 @@
 """F03 scoring + F04 interviews: BR-07, BR-08, BR-33 (ownership), BR-37 (tenant), D-18, D-19.
-T-07, T-08, T-09, T-39, T-40."""
+T-07, T-08, T-09, T-39, T-40; reschedule (D-57, T-41)."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -420,11 +420,23 @@ def test_reschedule_checks_time_and_overlap(hr):
     assert second.application_id != other_app.pk
 
 
-def test_only_scheduled_interviews_can_be_edited_or_deleted(hr):
+@pytest.mark.parametrize(
+    "status", [InterviewStatus.COMPLETED, InterviewStatus.CANCELLED, InterviewStatus.NO_SHOW]
+)
+def test_D57_only_scheduled_interviews_can_be_edited_or_deleted(hr, status):
     client, _ = hr
-    done = InterviewFactory(status=InterviewStatus.COMPLETED)
-    assert client.patch(f"{INTERVIEWS}{done.pk}/", {"location": "x"}, format="json").status_code == 409
-    assert client.delete(f"{INTERVIEWS}{done.pk}/").status_code == 409
+    done = InterviewFactory(status=status)
+    res = client.patch(f"{INTERVIEWS}{done.pk}/", {"scheduled_at": in_hours(48).isoformat()}, format="json")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "interview_not_editable"
+    res = client.delete(f"{INTERVIEWS}{done.pk}/")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "interview_not_editable"
+    assert not AuditLog.objects.filter(action="interview.updated", entity_id=str(done.pk)).exists()
+
+
+def test_deleting_a_scheduled_interview(hr):
+    client, _ = hr
 
     scheduled = InterviewFactory()
     assert client.delete(f"{INTERVIEWS}{scheduled.pk}/").status_code == 204
@@ -452,3 +464,134 @@ def test_T39_other_company_interviews_are_invisible_and_404(auth_client):
     ]:
         res = getattr(client, method)(url, body, format="json")
         assert res.status_code == 404, (method, url)
+
+
+# --- reschedule / edit (D-57, T-41) ------------------------------------------------------------------
+
+
+def test_T41_reschedule_moves_time_audits_and_shows_on_application_timeline(hr):
+    client, user = hr
+    interview = InterviewFactory(scheduled_at=in_hours(24), location="Room 1")
+    other = UserFactory(role=Role.HR_ADMIN)
+    old_at = interview.scheduled_at
+    new_at = in_hours(72).replace(microsecond=0)
+    res = client.patch(
+        f"{INTERVIEWS}{interview.pk}/",
+        {
+            "scheduled_at": new_at.isoformat(),
+            "duration_min": 45,
+            "mode": "onsite",
+            "location": "Room 7",
+            "interviewer": other.pk,
+        },
+        format="json",
+    )
+    assert res.status_code == 200, res.content
+    interview.refresh_from_db()
+    assert interview.scheduled_at == new_at
+    assert (interview.duration_min, interview.mode, interview.location) == (45, "onsite", "Room 7")
+    assert interview.interviewer == other
+    assert interview.status == InterviewStatus.SCHEDULED
+
+    entry = AuditLog.objects.get(action="interview.updated", entity_id=str(interview.pk))
+    assert entry.actor == user
+    assert set(entry.changes) == {"scheduled_at", "duration_min", "mode", "location", "interviewer"}
+
+    detail = client.get(f"{APPLICATIONS}{interview.application_id}/").data
+    [change] = detail["interview_history"]
+    assert change["interview"] == interview.pk
+    assert change["actor_name"] == user.full_name
+    assert change["changed"] == ["duration_min", "interviewer", "location", "mode", "scheduled_at"]
+    before, after = change["scheduled_at"]
+    assert datetime.fromisoformat(before) == old_at
+    assert datetime.fromisoformat(after) == new_at
+
+
+def test_edit_without_time_change_has_no_reschedule_in_history(hr):
+    client, _ = hr
+    interview = InterviewFactory()
+    assert client.patch(f"{INTERVIEWS}{interview.pk}/", {"location": "Room 9"}, format="json").status_code == 200
+    [change] = client.get(f"{APPLICATIONS}{interview.application_id}/").data["interview_history"]
+    assert change["scheduled_at"] is None
+    assert change["changed"] == ["location"]
+
+
+def test_patch_with_unchanged_values_writes_no_audit(hr):
+    client, _ = hr
+    interview = InterviewFactory(location="Room 1")
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"location": "Room 1"}, format="json")
+    assert res.status_code == 200
+    assert not AuditLog.objects.filter(action="interview.updated").exists()
+
+
+def test_hiring_manager_reschedules_interviews_of_own_job(hm):
+    client, user = hm
+    interview = InterviewFactory(application=own_application(user, status=ApplicationStatus.INTERVIEW))
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"scheduled_at": in_hours(50).isoformat()}, format="json")
+    assert res.status_code == 200, res.content
+
+
+def test_hiring_manager_cannot_reschedule_another_managers_interview(hm):
+    client, user = hm
+    # The HM is only the interviewer here → visible, but not theirs to manage (403).
+    interview = InterviewFactory(interviewer=user)
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"scheduled_at": in_hours(50).isoformat()}, format="json")
+    assert res.status_code == 403
+    # Not their job and not the interviewer → out of scope (404).
+    hidden = InterviewFactory()
+    res = client.patch(f"{INTERVIEWS}{hidden.pk}/", {"scheduled_at": in_hours(50).isoformat()}, format="json")
+    assert res.status_code == 404
+
+
+@pytest.mark.parametrize("role", [Role.EMPLOYEE, Role.PAYROLL_OFFICER])
+def test_other_roles_cannot_reschedule(auth_client, role):
+    client, _ = auth_client(role)
+    interview = InterviewFactory()
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"scheduled_at": in_hours(50).isoformat()}, format="json")
+    assert res.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "body, field",
+    [
+        ({"scheduled_at": "past"}, "scheduled_at"),
+        ({"duration_min": 0}, "duration_min"),  # end must be after start
+        ({"duration_min": 481}, "duration_min"),
+        ({"mode": "carrier-pigeon"}, "mode"),
+    ],
+)
+def test_reschedule_validation_is_a_field_error(hr, body, field):
+    client, _ = hr
+    interview = InterviewFactory()
+    if body.get("scheduled_at") == "past":
+        body = {"scheduled_at": in_hours(-1).isoformat()}
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", body, format="json")
+    assert res.status_code == 400
+    assert field in res.data["error"]["fields"]
+    assert not AuditLog.objects.filter(action="interview.updated").exists()
+
+
+def test_reschedule_to_an_interviewer_of_another_company_is_400(hr):
+    client, _ = hr
+    interview = InterviewFactory()
+    foreign = UserFactory(role=Role.HR_ADMIN, company=CompanyFactory(slug="horizon", name="Horizon"))
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"interviewer": foreign.pk}, format="json")
+    assert res.status_code == 400
+    assert "interviewer" in res.data["error"]["fields"]
+
+
+@pytest.mark.parametrize("role", [Role.EMPLOYEE, Role.PAYROLL_OFFICER])
+def test_reschedule_to_a_non_interviewer_role_is_400(hr, role):
+    client, _ = hr
+    interview = InterviewFactory()
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"interviewer": UserFactory(role=role).pk}, format="json")
+    assert res.status_code == 400
+    assert "interviewer" in res.data["error"]["fields"]
+
+
+def test_reschedule_when_application_left_the_interview_stage_is_409(hr):
+    client, _ = hr
+    interview = InterviewFactory(application__status=ApplicationStatus.REJECTED)
+    res = client.patch(f"{INTERVIEWS}{interview.pk}/", {"scheduled_at": in_hours(50).isoformat()}, format="json")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "invalid_stage"

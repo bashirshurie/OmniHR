@@ -646,3 +646,109 @@ def test_seed_gives_every_demo_user_an_employee_and_is_idempotent():
     assert Employee.objects.get(user__email="manager@omnihr.demo").manager.user.email == "hr@omnihr.demo"
     assert all(500 <= e.base_salary <= 2500 for e in Employee.objects.all())
     assert Offer.objects.filter(status=OfferStatus.SENT).exists()  # left for the Swagger demo
+
+
+# --- D-58 / T-42: HR re-opens a completed onboarding task ---------------------------------------------
+
+REASON = {"reason": "Contract was signed on the wrong template"}
+
+
+def _complete_all(employee, hr_client):
+    for task in employee.onboarding_tasks.all():
+        assert hr_client.post(task_url(task, "complete")).status_code == 200
+
+
+def test_T42_reopen_clears_completion_drops_progress_and_keeps_employee_active(org):
+    hr = as_(org["hr"])
+    employee = org["e1"]
+    _complete_all(employee, hr)
+    employee.refresh_from_db()
+    assert employee.status == EmployeeStatus.ACTIVE
+    task = employee.onboarding_tasks.order_by("id").first()
+    completed_by = task.completed_by_id
+
+    res = hr.post(task_url(task, "reopen"), REASON, format="json")
+    assert res.status_code == 200, res.content
+    assert res.data["is_done"] is False
+    assert res.data["completed_at"] is None and res.data["completed_by"] is None
+    assert res.data["can_complete"] is True and res.data["can_reopen"] is False
+
+    progress = hr.get(emp_url(employee)).data["onboarding"]
+    assert (progress["required_done"], progress["required_total"]) == (5, 6)
+    # Employee status, account and leave are untouched (D-58).
+    employee.refresh_from_db()
+    assert employee.status == EmployeeStatus.ACTIVE
+    assert employee.user.is_active
+    entry = AuditLog.objects.get(action="onboarding_task.reopened", entity_id=str(task.pk))
+    assert entry.changes["reason"] == REASON["reason"]
+    assert entry.changes["completed_by"] == [completed_by, None]
+    assert entry.actor == org["hr"].user
+
+    # Completing it again works and does not re-run the onboarding → active transition.
+    assert hr.post(task_url(task, "complete")).status_code == 200
+    assert AuditLog.objects.filter(action="employee.active", entity_id=str(employee.pk)).count() == 1
+
+
+def test_reopen_while_still_onboarding_keeps_onboarding(org):
+    hr = as_(org["hr"])
+    task = org["e1"].onboarding_tasks.first()
+    hr.post(task_url(task, "complete"))
+    assert hr.post(task_url(task, "reopen"), REASON, format="json").status_code == 200
+    org["e1"].refresh_from_db()
+    assert org["e1"].status == EmployeeStatus.ONBOARDING
+
+
+@pytest.mark.parametrize("actor", ["e1", "m1"])
+def test_reopen_is_hr_only(org, actor):
+    task = org["e1"].onboarding_tasks.filter(owner_role=OwnerRole.EMPLOYEE).first()
+    as_(org["hr"]).post(task_url(task, "complete"))
+    res = as_(org[actor]).post(task_url(task, "reopen"), REASON, format="json")
+    assert res.status_code == 403
+    task.refresh_from_db()
+    assert task.is_done
+    assert as_(org[actor]).get(task_url(task)).data["can_reopen"] is False
+
+
+def test_reopen_out_of_scope_is_404_before_the_role_check(org):
+    task = org["e1"].onboarding_tasks.first()
+    as_(org["hr"]).post(task_url(task, "complete"))
+    assert as_(org["e2"]).post(task_url(task, "reopen"), REASON, format="json").status_code == 404
+
+
+def test_reopen_of_an_open_task_is_409(org):
+    task = org["e1"].onboarding_tasks.first()
+    res = as_(org["hr"]).post(task_url(task, "reopen"), REASON, format="json")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "task_not_completed"
+
+
+@pytest.mark.parametrize("body", [{}, {"reason": ""}, {"reason": "  oops  "}])
+def test_reopen_needs_a_reason_of_5_characters(org, body):
+    hr = as_(org["hr"])
+    task = org["e1"].onboarding_tasks.first()
+    hr.post(task_url(task, "complete"))
+    res = hr.post(task_url(task, "reopen"), body, format="json")
+    assert res.status_code == 400
+    assert "reason" in res.data["error"]["fields"]
+    task.refresh_from_db()
+    assert task.is_done
+    assert not AuditLog.objects.filter(action="onboarding_task.reopened").exists()
+
+
+def test_reopen_for_a_terminated_employee_is_409(org):
+    hr = as_(org["hr"])
+    task = org["e1"].onboarding_tasks.first()
+    hr.post(task_url(task, "complete"))
+    Employee.objects.filter(pk=org["e1"].pk).update(status=EmployeeStatus.TERMINATED)
+    res = hr.post(task_url(task, "reopen"), REASON, format="json")
+    assert res.status_code == 409
+    assert res.data["error"]["code"] == "employee_not_eligible"
+    assert hr.get(task_url(task)).data["can_reopen"] is False
+
+
+def test_reopen_task_of_another_company_is_404(org):
+    hr = as_(org["hr"])
+    task = org["e1"].onboarding_tasks.first()
+    hr.post(task_url(task, "complete"))
+    horizon_hr = hire(Role.HR_ADMIN, company=CompanyFactory(slug="horizon", name="Horizon Logistics"))
+    assert as_(horizon_hr).post(task_url(task, "reopen"), REASON, format="json").status_code == 404

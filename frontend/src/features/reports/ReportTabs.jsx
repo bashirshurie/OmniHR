@@ -7,6 +7,8 @@ import { AlertIcon } from '../../components/ui/icons';
 import StatCard from '../../components/ui/StatCard';
 import { formatMoney, humanize } from '../../lib/format';
 import { formatMonth } from '../payroll/constants';
+import { useDepartments } from '../recruitment/lookups';
+import { categoryColors, seriesColor, statusColor } from './chartColors';
 import { compactNumber, monthShort } from './chartTheme';
 import { BarChartBox, ReportEmpty, ReportSection, ReportSkeleton, ReportTable, TileGrid } from './ReportParts';
 
@@ -206,6 +208,8 @@ export function RecruitmentTab({ year, department, isHM }) {
                   xLabel="Stage"
                   xFormat={humanize}
                   series={[{ key: 'count', label: 'Applications' }]}
+                  // Open stages share the brand blue; hired / rejected / withdrawn keep their status colour.
+                  colorOf={(row) => statusColor(row.stage) ?? seriesColor(0)}
                   layout="vertical"
                   height={300}
                 />
@@ -239,8 +243,16 @@ export function RecruitmentTab({ year, department, isHM }) {
 
 /* --------------------------------------------------------------- Headcount */
 
+/** Same department → same colour in every chart: position among all departments by id (D-59). */
+function useDepartmentColors() {
+  const departments = useDepartments();
+  const names = [...(departments.data?.results ?? [])].sort((a, b) => a.id - b.id).map((d) => d.name);
+  return categoryColors(names);
+}
+
 export function HeadcountTab({ year, department, isHM }) {
   const query = useReport('headcount', { year, department: department || undefined });
+  const departmentColors = useDepartmentColors();
   return (
     <ReportQuery query={query}>
       {(data) => {
@@ -264,6 +276,7 @@ export function HeadcountTab({ year, department, isHM }) {
                     xKey="department"
                     xLabel="Department"
                     series={[{ key: 'total', label: 'Employees' }]}
+                    colorOf={(row) => departmentColors.get(row.department)}
                     layout="vertical"
                   />
                 ) : (
@@ -278,8 +291,8 @@ export function HeadcountTab({ year, department, isHM }) {
                   xLabel="Month"
                   xFormat={monthShort}
                   series={[
-                    { key: 'hires', label: 'Hires' },
-                    { key: 'exits', label: 'Exits' },
+                    { key: 'hires', label: 'Hires', color: statusColor('hires') },
+                    { key: 'exits', label: 'Exits', color: statusColor('exits') },
                   ]}
                 />
               </ReportSection>

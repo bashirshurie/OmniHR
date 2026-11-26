@@ -11,7 +11,7 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.models import Role, User, normalize_email
 from apps.audit.services import log_action
@@ -326,6 +326,62 @@ def complete_task(*, task: OnboardingTask, actor, ip=None) -> OnboardingTask:
                 action="employee.active",
                 extra_changes={"reason": "onboarding_completed"},
             )
+    return locked
+
+
+REOPEN_REASON_MIN = 5
+
+
+def can_reopen(user, task: OnboardingTask) -> bool:
+    """D-58: HR Admin only, a completed task of an employee who has not left."""
+    return (
+        user.role == Role.HR_ADMIN
+        and task.is_done
+        and task.employee.status != EmployeeStatus.TERMINATED
+    )
+
+
+def reopen_task(*, task: OnboardingTask, actor, reason: str, ip=None) -> OnboardingTask:
+    """D-58: HR re-opens a completed task to correct a mistake. Clears completed_at / completed_by
+    (the old values and the reason stay in the audit entry). Progress is derived from the tasks, so
+    it drops back by itself; the employee's status, user account, leave and payroll are not touched
+    (an `active` employee stays active). Same lock order as complete_task (employee → task)."""
+    if actor.role != Role.HR_ADMIN:
+        raise _forbidden("Only HR can re-open an onboarding task.")
+    reason = (reason or "").strip()
+    if len(reason) < REOPEN_REASON_MIN:
+        raise ValidationError(
+            {"reason": [f"Give a reason of at least {REOPEN_REASON_MIN} characters."]}
+        )
+    with transaction.atomic():
+        employee = Employee.objects.select_for_update().get(pk=task.employee_id)
+        locked = OnboardingTask.objects.select_for_update().get(pk=task.pk)
+        if employee.status == EmployeeStatus.TERMINATED:
+            raise BusinessRuleError(
+                "employee_not_eligible",
+                "This employee has left; their onboarding checklist can no longer change.",
+            )
+        if locked.completed_at is None:
+            raise BusinessRuleError("task_not_completed", "This task is not completed, so it cannot be re-opened.")
+        previous_at, previous_by = locked.completed_at, locked.completed_by_id
+        locked.completed_at = None
+        locked.completed_by = None
+        locked.save(update_fields=["completed_at", "completed_by", "updated_at"])
+        log_action(
+            actor=actor,
+            action="onboarding_task.reopened",
+            entity="OnboardingTask",
+            entity_id=locked.pk,
+            changes={
+                "employee": employee.pk,
+                "title": locked.title,
+                "reason": reason,
+                "completed_at": [previous_at.isoformat(), None],
+                "completed_by": [previous_by, None],
+            },
+            ip=ip,
+            company_id=locked.company_id,
+        )
     return locked
 
 

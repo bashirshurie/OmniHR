@@ -20,6 +20,7 @@ from .serializers import (
     EmployeeCreateSerializer,
     EmployeeSerializer,
     EmployeeUpdateSerializer,
+    OnboardingTaskReopenSerializer,
     OnboardingTaskSerializer,
 )
 
@@ -155,6 +156,29 @@ class OnboardingTaskViewSet(TenantScopedViewSetMixin, viewsets.ReadOnlyModelView
     def complete(self, request, pk=None):
         task = services.complete_task(
             task=self.get_object(), actor=request.user, ip=client_ip(request)
+        )
+        fresh = self.get_queryset().get(pk=task.pk)
+        return Response(self.get_serializer(fresh).data)
+
+    @extend_schema(
+        request=OnboardingTaskReopenSerializer,
+        responses={
+            200: OnboardingTaskSerializer,
+            400: OpenApiResponse(description="reason missing or shorter than 5 characters"),
+            403: OpenApiResponse(description="forbidden (HR Admin only)"),
+            409: OpenApiResponse(description="task_not_completed, employee_not_eligible (terminated)"),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def reopen(self, request, pk=None):
+        """D-58: HR re-opens a completed task (reason required, kept in the audit log)."""
+        task = self.get_object()
+        if request.user.role != Role.HR_ADMIN:
+            raise PermissionDenied("Only HR can re-open an onboarding task.")
+        body = OnboardingTaskReopenSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        task = services.reopen_task(
+            task=task, actor=request.user, reason=body.validated_data["reason"], ip=client_ip(request)
         )
         fresh = self.get_queryset().get(pk=task.pk)
         return Response(self.get_serializer(fresh).data)

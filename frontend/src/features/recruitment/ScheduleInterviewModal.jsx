@@ -2,51 +2,33 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { applicationsApi, interviewsApi, KEYS } from '../../api/recruitment';
 import Alert from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
 import Modal, { ModalActions } from '../../components/ui/Modal';
 import { useApiAction } from '../../hooks/useApiAction';
-import { nairobiLocalToIso, nairobiNowLocal } from '../../lib/format';
+import { formatDateTime, isoToNairobiLocal, nairobiLocalToIso, nairobiNowLocal } from '../../lib/format';
 import { INTERVIEW_MODES } from './constants';
 import { showFormError } from './formErrors';
+import { interviewSchema } from './interviewSchema';
 import { useInterviewers } from './lookups';
 import { errorMessage } from './messages';
 
 const FIELDS = ['application', 'interviewer', 'scheduled_at', 'duration_min', 'mode', 'location'];
 
-const schema = z.object({
-  application: z.string().min(1, 'Choose an application.'),
-  interviewer: z.string().min(1, 'Choose an interviewer.'),
-  scheduled_at: z
-    .string()
-    .min(1, 'Choose a date and time.')
-    .refine((value) => new Date(nairobiLocalToIso(value)).getTime() > Date.now(), 'The interview must be in the future.'),
-  duration_min: z.coerce
-    .number({ error: 'Enter the duration in minutes.' })
-    .int('Whole minutes only.')
-    .min(1, 'At least 1 minute.')
-    .max(480, 'At most 480 minutes (8 hours).'),
-  mode: z.enum(INTERVIEW_MODES.map((m) => m.value)),
-  location: z.string().trim().max(255, 'At most 255 characters.'),
-});
-
-/**
- * Schedule an interview (F04). With `applicationId` the application is fixed (from the
- * application page); otherwise the user picks one in screening or interview.
- */
-export default function ScheduleInterviewModal({ open, onClose, applicationId }) {
-  const [banner, setBanner] = useState(null);
-  const interviewers = useInterviewers();
-  const applications = useQuery({
-    queryKey: [KEYS.applications, 'schedulable'],
-    queryFn: () => applicationsApi.list({ status: ['screening', 'interview'], page_size: 100 }),
-    enabled: open && !applicationId,
-  });
-
-  const defaults = {
+function defaultsFor(interview, applicationId) {
+  if (interview) {
+    return {
+      application: String(interview.application ?? ''),
+      interviewer: String(interview.interviewer),
+      scheduled_at: isoToNairobiLocal(interview.scheduled_at),
+      duration_min: interview.duration_min,
+      mode: interview.mode,
+      location: interview.location ?? '',
+    };
+  }
+  return {
     application: applicationId ? String(applicationId) : '',
     interviewer: '',
     scheduled_at: '',
@@ -54,13 +36,54 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
     mode: 'video',
     location: '',
   };
+}
+
+/** API body: every field on create; on reschedule only what changed (D-57). */
+function toBody(values, initial, rescheduling) {
+  const body = {
+    interviewer: Number(values.interviewer),
+    scheduled_at: nairobiLocalToIso(values.scheduled_at),
+    duration_min: values.duration_min,
+    mode: values.mode,
+    location: values.location,
+  };
+  if (!rescheduling) return { application: Number(values.application), ...body };
+  const changed = {};
+  for (const key of Object.keys(body)) {
+    if (String(values[key]) !== String(initial[key])) changed[key] = body[key];
+  }
+  return changed;
+}
+
+/**
+ * Schedule an interview (F04), or reschedule / edit a scheduled one (D-57) when `interview` is given.
+ * With `applicationId` the application is fixed (from the application page); otherwise the user
+ * picks one in screening or interview. Give the modal `key={interview?.id}` so a different
+ * interview starts from its own values.
+ */
+export default function ScheduleInterviewModal({ open, onClose, applicationId, interview = null }) {
+  const rescheduling = Boolean(interview);
+  const [banner, setBanner] = useState(null);
+  const interviewers = useInterviewers();
+  const applications = useQuery({
+    queryKey: [KEYS.applications, 'schedulable'],
+    queryFn: () => applicationsApi.list({ status: ['screening', 'interview'], page_size: 100 }),
+    enabled: open && !applicationId && !rescheduling,
+  });
+
+  const defaults = defaultsFor(interview, applicationId);
   const {
     register,
     handleSubmit,
     setError,
     reset,
     formState: { errors },
-  } = useForm({ resolver: zodResolver(schema), defaultValues: defaults });
+  } = useForm({
+    resolver: zodResolver(
+      interviewSchema({ needsApplication: !rescheduling, originalScheduledAt: rescheduling ? defaults.scheduled_at : null }),
+    ),
+    defaultValues: defaults,
+  });
 
   function close() {
     setBanner(null);
@@ -69,17 +92,17 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
   }
 
   const mutation = useApiAction(
-    (values) =>
-      interviewsApi.create({
-        application: Number(values.application),
-        interviewer: Number(values.interviewer),
-        scheduled_at: nairobiLocalToIso(values.scheduled_at),
-        duration_min: values.duration_min,
-        mode: values.mode,
-        location: values.location,
-      }),
+    (values) => {
+      const body = toBody(values, defaults, rescheduling);
+      if (!rescheduling) return interviewsApi.create(body);
+      // Nothing changed: no request, no audit entry.
+      return Object.keys(body).length ? interviewsApi.update(interview.id, body) : Promise.resolve(interview);
+    },
     {
-      success: 'Interview scheduled.',
+      success: (_, values) => {
+        if (!rescheduling) return 'Interview scheduled.';
+        return values.scheduled_at !== defaults.scheduled_at ? 'Interview rescheduled.' : 'Interview updated.';
+      },
       onSuccess: close,
       onError: (error) => {
         if (error.code === 'interviewer_conflict') {
@@ -88,12 +111,23 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
           setBanner({ title: 'Interviewer not available', message: errorMessage(error) });
           return true;
         }
+        if (error.code === 'interview_not_editable') {
+          setBanner({ title: 'Cannot be changed', message: errorMessage(error) });
+          return true;
+        }
         return showFormError(error, setError, FIELDS, (message) => setBanner({ message }));
       },
     },
   );
 
   const busy = mutation.isPending;
+  const roleShort = (role) => (role === 'HR_ADMIN' ? 'HR' : 'Hiring Manager');
+  const allInterviewers = interviewers.data?.results ?? [];
+  const current = rescheduling ? allInterviewers.find((user) => String(user.id) === defaults.interviewer) : null;
+  const currentInterviewerLabel = current ? `${current.full_name} (${roleShort(current.role)})` : interview?.interviewer_name;
+  const interviewerOptions = rescheduling
+    ? allInterviewers.filter((user) => String(user.id) !== defaults.interviewer)
+    : allInterviewers;
 
   return (
     <Modal
@@ -101,8 +135,12 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
       onClose={close}
       busy={busy}
       size="lg"
-      title="Schedule interview"
-      description="Times are in East Africa Time (EAT, Nairobi)."
+      title={rescheduling ? 'Reschedule interview' : 'Schedule interview'}
+      description={
+        rescheduling
+          ? `${interview.candidate_name ? `${interview.candidate_name} — ` : ''}now ${formatDateTime(interview.scheduled_at)}. Times are in East Africa Time (EAT, Nairobi).`
+          : 'Times are in East Africa Time (EAT, Nairobi).'
+      }
     >
       <form
         noValidate
@@ -118,7 +156,7 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
           </Alert>
         )}
 
-        {!applicationId && (
+        {!applicationId && !rescheduling && (
           <FormField as="select" label="Application" required error={errors.application?.message} {...register('application')}>
             <option value="">{applications.isLoading ? 'Loading…' : 'Choose a candidate'}</option>
             {(applications.data?.results ?? []).map((app) => (
@@ -132,9 +170,16 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField as="select" label="Interviewer" required error={errors.interviewer?.message} {...register('interviewer')}>
             <option value="">{interviewers.isLoading ? 'Loading…' : 'Choose an interviewer'}</option>
-            {(interviewers.data?.results ?? []).map((user) => (
+            {/* Reschedule: the current interviewer is an option from the first render (before the list
+                loads, and even if they are no longer in it), so the prefilled value is kept. */}
+            {rescheduling && (
+              <option key={`current-${defaults.interviewer}`} value={defaults.interviewer}>
+                {currentInterviewerLabel}
+              </option>
+            )}
+            {interviewerOptions.map((user) => (
               <option key={user.id} value={user.id}>
-                {user.full_name} ({user.role === 'HR_ADMIN' ? 'HR' : 'Hiring Manager'})
+                {user.full_name} ({roleShort(user.role)})
               </option>
             ))}
           </FormField>
@@ -176,7 +221,7 @@ export default function ScheduleInterviewModal({ open, onClose, applicationId })
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            Schedule
+            {rescheduling ? 'Save changes' : 'Schedule'}
           </Button>
         </ModalActions>
       </form>

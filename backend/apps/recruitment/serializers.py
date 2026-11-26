@@ -1,3 +1,4 @@
+from django.utils.dateparse import parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -255,6 +256,7 @@ class InterviewBriefSerializer(serializers.ModelSerializer):
             "scheduled_at",
             "duration_min",
             "mode",
+            "location",
             "status",
             "rating",
         ]
@@ -372,17 +374,72 @@ class StatusChangeSerializer(serializers.Serializer):
         return entry.changes.get("reason", "")
 
 
+def _iso(value):
+    """Audit entries store datetimes as str(datetime); give the client ISO 8601."""
+    parsed = parse_datetime(value) if isinstance(value, str) else None
+    return parsed.isoformat() if parsed else value
+
+
+class InterviewChangeSerializer(serializers.Serializer):
+    """One edit of an interview of this application, read from its `interview.updated` AuditLog
+    entry (D-57). `scheduled_at` = [old, new] when the time moved (a reschedule), else null;
+    `changed` = every changed field. No IP."""
+
+    at = serializers.DateTimeField(source="created_at")
+    interview = serializers.SerializerMethodField()
+    actor_name = serializers.CharField(source="actor.full_name", default=None)
+    scheduled_at = serializers.SerializerMethodField()
+    changed = serializers.SerializerMethodField()
+
+    def get_interview(self, entry) -> int:
+        return int(entry.entity_id)
+
+    @extend_schema_field(serializers.ListField(child=serializers.DateTimeField(), allow_null=True))
+    def get_scheduled_at(self, entry):
+        change = entry.changes.get("scheduled_at")
+        return [_iso(change[0]), _iso(change[1])] if change else None
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_changed(self, entry):
+        return sorted(entry.changes)
+
+
 class ApplicationDetailSerializer(ApplicationSerializer):
-    """Detail view: + scores, average_score, interviews, offer, status_history (D-25)."""
+    """Detail view: + scores, average_score, interviews, offer, status_history (D-25),
+    interview_history (D-57)."""
 
     scores = CandidateScoreSerializer(many=True, read_only=True)
     interviews = InterviewBriefSerializer(many=True, read_only=True)
     offer = serializers.SerializerMethodField()
     status_history = serializers.SerializerMethodField()
+    interview_history = serializers.SerializerMethodField()
 
     class Meta(ApplicationSerializer.Meta):
-        fields = [*ApplicationSerializer.Meta.fields, "scores", "interviews", "offer", "status_history"]
+        fields = [
+            *ApplicationSerializer.Meta.fields,
+            "scores",
+            "interviews",
+            "offer",
+            "status_history",
+            "interview_history",
+        ]
         read_only_fields = fields
+
+    @extend_schema_field(InterviewChangeSerializer(many=True))
+    def get_interview_history(self, application):
+        """Edits / reschedules of this application's interviews, oldest first (D-57)."""
+        ids = [str(pk) for pk in application.interviews.values_list("pk", flat=True)]
+        entries = (
+            AuditLog.objects.filter(
+                company_id=application.company_id,
+                entity="Interview",
+                entity_id__in=ids,
+                action="interview.updated",
+            )
+            .select_related("actor")
+            .order_by("created_at", "id")
+        )
+        return InterviewChangeSerializer(entries, many=True).data
 
     @extend_schema_field(StatusChangeSerializer(many=True))
     def get_status_history(self, application):

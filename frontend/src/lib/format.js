@@ -65,6 +65,12 @@ export function nairobiLocalToIso(localValue) {
   return `${withSeconds}${BUSINESS_OFFSET}`;
 }
 
+/** An API timestamp → its Nairobi wall time as a datetime-local value ('YYYY-MM-DDTHH:mm'). */
+export function isoToNairobiLocal(value) {
+  if (!value) return '';
+  return new Date(new Date(value).getTime() + 3 * 3_600_000).toISOString().slice(0, 16);
+}
+
 /** Now in Nairobi as a datetime-local value ('YYYY-MM-DDTHH:mm'), for the input's `min`. */
 export function nairobiNowLocal() {
   const now = new Date(Date.now() + 3 * 3_600_000);

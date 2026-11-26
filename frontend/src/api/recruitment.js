@@ -45,6 +45,8 @@ export const applicationsApi = {
 export const interviewsApi = {
   list: (params) => api.get('interviews/', { params }).then(data),
   create: (body) => api.post('interviews/', body).then(data),
+  /** Reschedule / edit a scheduled interview (D-57): only the changed fields. */
+  update: (id, body) => api.patch(`interviews/${id}/`, body).then(data),
   /** complete {feedback, rating} | cancel | no_show */
   action: (id, action, body = {}) => api.post(`interviews/${id}/${action}/`, body).then(data),
 };
