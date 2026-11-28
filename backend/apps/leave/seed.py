@@ -20,14 +20,15 @@ LEAVE_TYPES = [
     ("Unpaid", Decimal("0"), False, False),
 ]
 
-# Dec 2026 – Jan 2027 only: November stays holiday-free, matching the T-24 payroll example.
-# (25 Dec and 1 Jan fall on a Friday, the weekend under D-08.)
-HOLIDAYS = [
-    (date(2026, 12, 12), "Jamhuri Day"),
-    (date(2026, 12, 25), "Christmas Day"),
-    (date(2026, 12, 26), "Boxing Day"),
-    (date(2027, 1, 1), "New Year's Day"),
+# The seeded years 2026 and 2027. November and December stay holiday-free (November matches the
+# T-24 payroll example). 1 May 2026, 26 Jun 2026 and 1 Jan 2027 fall on a Friday, the weekend under D-08.
+HOLIDAY_DATES = [
+    ((1, 1), "New Year's Day"),
+    ((5, 1), "Labour Day"),
+    ((6, 26), "Independence Day"),
+    ((7, 1), "Independence & Union Day"),
 ]
+HOLIDAYS = [(date(year, month, day), name) for year in (2026, 2027) for (month, day), name in HOLIDAY_DATES]
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ OMNI_REQUESTS = [
     # Approved, in the past (HR entered it afterwards, BR-18).
     RequestSpec("brian@omnihr.demo", "Annual", date(2026, 10, 19), date(2026, 10, 20), "Moving house",
                 "approved", "manager@omnihr.demo", "Enjoy the move."),
-    # Approved, upcoming: 20–27 Dec = 6 working days (Fri 25 + holidays 25/26 excluded).
+    # Approved, upcoming: 20–27 Dec = 7 working days (Fri 25 excluded).
     RequestSpec("lucy@omnihr.demo", "Annual", date(2026, 12, 20), date(2026, 12, 27), "Year-end break",
                 "approved", "hr@omnihr.demo", "Approved."),
     RequestSpec("amani@omnihr.demo", "Annual", date(2026, 12, 14), date(2026, 12, 16), "Short trip",
